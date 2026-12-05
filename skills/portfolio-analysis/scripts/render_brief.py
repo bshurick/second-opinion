@@ -18,8 +18,8 @@ from the snapshot JSON; the page formats, sorts and filters, it never recomputes
 is ``--summary``: the headline analysis card at the top is text the model wrote, which ``summary_card``
 holds to its rules. A summary that breaks one is exit 2 and no page is written. Without the flag there is no card.
 
-``--history`` takes a ``history_report.py`` result and adds a "Performance vs. the market" card right after the
-stat tiles: the portfolio's time-weighted return against the S&P 500, Nasdaq and Dow, an account picker, and range
+``--history`` takes a ``history_report.py`` result and adds a "Performance vs. the market" card beside Headlines,
+in the first screen, with Accounts beside Upcoming events below them: the portfolio's time-weighted return against the S&P 500, Nasdaq and Dow, an account picker, and range
 buttons (1M, 3M, YTD, 1Y, All) that rebase every line to 0% at the start of the range. The history's flags join
 the Flags section. Without the flag the page is byte-for-byte what it was before the card existed.
 """
@@ -129,7 +129,7 @@ CHART_SCRIPT = r"""
 })();
 """
 
-PERF_CARD = """<style>#perf-ranges .chip:disabled{opacity:.4;cursor:not-allowed;border-style:dashed}</style>
+PERF_CARD = """<style>#perf-ranges .chip:disabled{opacity:.4;cursor:not-allowed;border-style:dashed}.pair>[hidden]+.card:last-child,.pair>.card:first-child:has(+[hidden]:last-child){grid-column:1/-1}.pair #events td:last-child{white-space:normal}</style>
 <section class="card" id="perf-card"><h2>Performance vs. the market</h2>
   <p class="sub" id="perf-sub"></p>
   <div class="controls" id="perf-controls">
@@ -471,16 +471,30 @@ PERF_SCRIPT = r"""
     if (spy) { const d = (last(lines[0]) - last(spy)) * 100;
       sum += ` · <b>${d > 0 ? '+' : d < 0 ? '−' : ''}${Math.abs(d).toFixed(1)} pts vs. ${F.esc(spy.name)}</b>`; }
     g('perf-summary').innerHTML = sum;
-    F.lines(g('perf-chart'), {series: lines, xIsDate: true, yFmt: v => F.pct(v, 1, true), zeroLine: true, height: 260,
-      xFmt: x => new Date(x).toLocaleDateString('en-US', {month: 'short', day: 'numeric', year: '2-digit', timeZone: 'UTC'}),
+    // drawn at the card's own width, so a half-row card keeps full-size labels
+    F.lines(g('perf-chart'), {series: lines, xIsDate: true, yFmt: v => F.pct(v, 1, true), zeroLine: true, height: 210, width: Math.max(320, g('perf-chart').clientWidth || 960),
+      // under 520px six full dates collide: a range under four months names the day (Nov 18), a longer
+      // one the month and year (Feb '26)
+      xFmt: g('perf-chart').clientWidth >= 520 ? (x => new Date(x).toLocaleDateString('en-US', {month: 'short', day: 'numeric', year: '2-digit', timeZone: 'UTC'}))
+        : mine[mine.length - 1][0] - mine[0][0] < 120 * 864e5 ? (x => new Date(x).toLocaleDateString('en-US', {month: 'short', day: 'numeric', timeZone: 'UTC'}))
+        : (x => { const d = new Date(x); return `${d.toLocaleDateString('en-US', {month: 'short', timeZone: 'UTC'})} '${String(d.getUTCFullYear()).slice(2)}`; }),
       aria: `${cur.label} return against the S&P 500, Nasdaq and Dow since ${baseDay}`});
     const est = estVia(cur);
     note.textContent = (est ? `${cur.label}: ${est}; its past values are approximate. ` : '') + `Lines start at 0% on ${baseDay}.`;
   };
   sel.addEventListener('change', () => { cur = series.find(s => s.key === sel.value) || cur; if (range !== 'All' && startOf(range, endOf(cur)) < firstOf(cur)) range = 'All'; draw(); });
-  sel.value = cur.key; range = startOf('1Y', endOf(cur)) >= firstOf(cur) ? '1Y' : 'All'; draw();
+  sel.value = cur.key; range = startOf('1M', endOf(cur)) >= firstOf(cur) ? '1M' : 'All'; draw();  // opens on the last month
+  let perfW = g('perf-chart').clientWidth;
+  const perfRO = new ResizeObserver(() => { const w = g('perf-chart').clientWidth; if (w && w !== perfW) { perfW = w; draw(); } });
+  perfRO.observe(g('perf-chart'));
 })();
 """
+
+
+def _cut(body: str, start: str, end: str) -> str:
+    """The text from ``start`` up to and including the first ``end`` after it."""
+    i = body.index(start)
+    return body[i:body.index(end, i) + len(end)]
 
 
 class _Parser(argparse.ArgumentParser):
@@ -503,8 +517,20 @@ def build(snapshot: dict, summary: dict | None = None, history: dict | None = No
         return page.render(TITLE, snapshot, body, script)
     if not isinstance(history, dict) or not isinstance(history.get("series"), list):
         raise InvalidInput("history must be a history_report.py result (a JSON object with series)")
-    # below Holdings, so the day's cards come first
-    body = body.replace('<section class="card" id="compare-card"', PERF_CARD + '\n<section class="card" id="compare-card"', 1)
+    # Space in the first screen is the scarcest on the page: the chart sits beside Headlines, and
+    # Accounts beside Upcoming events, so no card leaves half a row empty. Movers follows full width.
+    hl, acct = _cut(body, '<section class="card" id="headlines-card"', '</details></section>\n'), _cut(body, '  <div class="card" id="accounts-card"', '</div></div>\n')
+    movers, events = _cut(body, '<section class="card" id="movers-card"', '</section>\n'), _cut(body, '<section class="card" id="events-card"', '</section>\n')
+    old = '<div class="grid2">\n' + hl + acct + '</div>\n' + movers + events
+    if old not in body:
+        raise AssertionError("render_brief.py: the Headlines, Accounts, Movers and Events block moved")
+    new = ('<div class="grid2 pair">\n' + hl + PERF_CARD + '\n</div>\n'
+           '<div class="grid2 pair">\n' + acct + events + '</div>\n' + movers)
+    body = body.replace(old, new, 1)
+    # beside the chart, Headlines has room for seven rows before View all
+    if "const HL_TOP = 3;" not in script:
+        raise AssertionError("render_brief.py: HL_TOP moved")
+    script = script.replace("const HL_TOP = 3;", "const HL_TOP = 7;", 1)
     return page.render(TITLE, {**snapshot, "history": history}, body, script + PERF_SCRIPT)
 
 

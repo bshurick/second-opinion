@@ -203,15 +203,18 @@ def test_estimated_series_labelled(tmp_path) -> None:
     assert "estimated via VOO" in r["note"]  # the combined series includes the estimated account
     assert ["acct-x (left out)", True, "NO_HISTORY: run statement-import"] in r["opts"]
     assert r["svg"] and "pts vs. S&P 500" in r["summary"] and "Your portfolio +" in r["summary"] and "Nasdaq" in r["summary"] and "Dow" in r["summary"]
-    assert ["1Y", False, "true"] in r["pressed"]  # 400 days of data: 1Y is the default
+    assert ["1M", False, "true"] in r["pressed"]  # the chart opens on the last month
 
 
 @requires_chrome
-def test_short_data_defaults_to_all_and_disables_long_ranges(tmp_path) -> None:
-    html = load_script(SCRIPT).build(SNAP, None, _history(days=100, estimated=False))
-    r = _page_text(html, tmp_path, "return [...document.querySelectorAll('#perf-ranges button')].map(b=>[b.dataset.range,b.disabled,b.getAttribute('aria-pressed')])")
+def test_short_data_disables_long_ranges_and_defaults_to_all_under_a_month(tmp_path) -> None:
+    probe = "return [...document.querySelectorAll('#perf-ranges button')].map(b=>[b.dataset.range,b.disabled,b.getAttribute('aria-pressed')])"
+    r = _page_text(load_script(SCRIPT).build(SNAP, None, _history(days=100, estimated=False)), tmp_path, probe)
     by = {k: (d, p) for k, d, p in r}
-    assert by["All"] == (False, "true") and by["1Y"][0] is True and by["3M"][0] is False
+    assert by["1M"] == (False, "true") and by["1Y"][0] is True and by["3M"][0] is False
+    r = _page_text(load_script(SCRIPT).build(SNAP, None, _history(days=20, estimated=False)), tmp_path, probe)
+    by = {k: (d, p) for k, d, p in r}
+    assert by["All"] == (False, "true") and by["1M"][0] is True
 
 
 @requires_chrome
@@ -232,6 +235,7 @@ def test_disabled_ranges_look_disabled_and_say_why(tmp_path) -> None:
 # wraps FA.lines so a probe can read what was drawn: each line's name and [x, y] points
 CAPTURE = "const cap=[]; const orig=FA.lines; FA.lines=(el,o)=>{cap.push(o); return orig(el,o);};"
 REDRAW = "document.querySelector('#perf-ranges button[aria-pressed=true]').click();"  # the default range, drawn again under CAPTURE
+ONE_YEAR = "[...document.querySelectorAll('#perf-ranges button')].find(b=>b.dataset.range==='1Y').click();"  # history.py's headline range
 DRAWN = ("const o=cap[cap.length-1]; return {lines:o.series.map(l=>[l.name,l.points[0][1],l.points[l.points.length-1][1]]),"
          "note:document.getElementById('perf-note').textContent,sum:document.getElementById('perf-summary').textContent};")
 
@@ -240,7 +244,7 @@ DRAWN = ("const o=cap[cap.length-1]; return {lines:o.series.map(l=>[l.name,l.poi
 def test_account_switch_rebases_to_zero(tmp_path) -> None:
     hist = _history()
     html = load_script(SCRIPT).build(SNAP, None, hist)
-    r = _page_text(html, tmp_path, CAPTURE + "const s=document.getElementById('perf-account'); s.value='acct-a'; s.dispatchEvent(new Event('change'));"
+    r = _page_text(html, tmp_path, CAPTURE + "const s=document.getElementById('perf-account'); s.value='acct-a'; s.dispatchEvent(new Event('change'));" + ONE_YEAR +
                                    "const o=cap[cap.length-1]; return {lines:o.series.map(l=>[l.name,l.points[0][1]]),"
                                    "label:document.querySelector('#perf-chart .legend').textContent, sum:document.getElementById('perf-summary').textContent}")
     assert "Brokerage" in r["label"] and "S&P 500" in r["label"]
@@ -305,12 +309,12 @@ def test_month_end_ranges_clamp_to_shorter_months(tmp_path) -> None:
     leap = [(date(2027, 1, 1) + timedelta(days=i)).isoformat() for i in range(425)]
     leap = leap[:leap.index("2028-02-29") + 1]
     html = load_script(SCRIPT).build(SNAP, None, _custom(leap, lambda d: 1.0))
-    r = _page_text(html, tmp_path, CAPTURE + REDRAW + DRAWN)
+    r = _page_text(html, tmp_path, CAPTURE + ONE_YEAR + DRAWN)
     assert "on 2027-02-28." in r["note"]  # Feb 29 - 1Y is Feb 28, not Mar 1
 
 
 @requires_chrome
-def test_default_summary_agrees_with_headline(tmp_path) -> None:
+def test_one_year_summary_agrees_with_headline(tmp_path) -> None:
     history = load_script("portfolio-analysis/scripts/history.py")
     days = _weekdays("2025-06-02", "2026-11-18")
     prices = {"AAPL": [{"date": d, "close": 100 + i * 0.05, "adj_close": 100 + i * 0.05} for i, d in enumerate(days)],
@@ -321,7 +325,7 @@ def test_default_summary_agrees_with_headline(tmp_path) -> None:
                                 "transactions": txns, "prices": prices, "benchmarks": ["SPY"]})
     h = next(s for s in hist["series"] if s["key"] == "combined")["headline"]
     assert h["range"] == "1Y"
-    r = _page_text(load_script(SCRIPT).build(SNAP, None, hist), tmp_path, CAPTURE + REDRAW + DRAWN)
+    r = _page_text(load_script(SCRIPT).build(SNAP, None, hist), tmp_path, CAPTURE + ONE_YEAR + DRAWN)
     assert f"on {h['start']}." in r["note"]
     assert f"Your portfolio +{h['portfolio_return'] * 100:.1f}%" in r["sum"] and f"S&P 500 +{h['spy_return'] * 100:.1f}%" in r["sum"]
     assert r["lines"][0][2] == pytest.approx(h["portfolio_return"], abs=1e-6) and r["lines"][1][2] == pytest.approx(h["spy_return"], abs=1e-6)
@@ -347,8 +351,9 @@ def test_page_with_history_passes_help_audit(tmp_path) -> None:
 def test_change_cards_come_before_what_you_own() -> None:
     html = load_script(SCRIPT).build({**SNAP, "comparison": None}, None, _history())
     body = html
-    order = ["tiles", "headlines-card", "accounts-card", "movers-card", "events-card", "alloc-card",
-             "sector-card", "holdings-card", "perf-card", "compare-card", "flags-section"]
+    # the chart beside Headlines and Accounts beside Upcoming events, so the first screen has no half-empty row
+    order = ["tiles", "headlines-card", "perf-card", "accounts-card", "events-card", "movers-card", "alloc-card",
+             "sector-card", "holdings-card", "compare-card", "flags-section"]
     at = [body.index(f'id="{i}"') for i in order]
     assert at == sorted(at), [order[i] for i in range(len(order)) if at[i] != sorted(at)[i]]
 

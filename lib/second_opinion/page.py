@@ -356,7 +356,7 @@ const FA = (() => {
   //         xFmt, yFmt, height, yMin, yMax, xIsDate, zeroLine, xTicks (explicit x positions), endLabels (false: legend only)}
   const lines = (root, opts) => {
     const series = opts.series || [], bands = opts.bands || [];
-    const W = 960, H = opts.height || 280, m = {t: 12, r: 96, b: 30, l: 60};
+    const W = opts.width || 960, H = opts.height || 280, m = {t: 12, r: 96, b: 30, l: 60};
     const iw = W - m.l - m.r, ih = H - m.t - m.b;
     const xs = [], ys = [];
     for (const s of series) for (const [x, y] of s.points) { if (isNum(y)) { xs.push(+x); ys.push(y); } }

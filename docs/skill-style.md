@@ -71,6 +71,13 @@ The block does not decide how a reply is built. That belongs in each skill's `##
 
 A page follows the same order: what the analysis did, what it found, then the sections that hold the evidence, each opening with a sentence that says what it holds and why it matters. `skills/portfolio-analysis/scripts/render_review.py` is the example.
 
+Space on a page is scarce, and the first screen is the scarcest: it is often all a reader sees.
+
+- Pair cards so that neither leaves half a row empty. A short card sits beside one of about its height, and a chart can fill the space beside a list.
+- When a card in a pair is hidden, its partner takes the whole row.
+- Draw a chart at the width of its card, so its labels stay full size in a half-width card.
+- Check the page at desktop and phone widths before shipping a layout change. `render_brief.py`, where Headlines sits beside the performance chart, is the example.
+
 Two compliance rules bound the writing rules. "Lead with the answer" never means a buy, sell or hold call: the answer is the analysis the person asked for. "Give each side the weight its evidence has" does not remove the bull and bear cases: both are still stated, and the thinner one is called thin.
 
 ## What belongs in a reference file

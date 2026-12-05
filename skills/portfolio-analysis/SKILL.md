@@ -33,7 +33,7 @@ Orders belong to the trading skill. General market conditions and fair value bel
 - **Snapshot fields.** `snapshot.py` prints `summary.py`'s contract plus `as_of`, `sources` and `news`. `summary.py` is the shared math; its input and output contracts are in its docstring.
 - **Cash.** `totals.cash` is settled cash. `totals.cash_like` is cash plus money-market fund positions, each counted once.
 - **Quotes.** Quotes are delayed, not live, unless `sources.quotes` is `etrade`. If `sources.quotes` is `snaptrade` (Yahoo unavailable or `--no-quotes`), the Day column shows "—" and the QUOTES_UNAVAILABLE flag explains why.
-- **The page.** `render_brief.py` turns the saved result into one self-contained HTML page for the Artifact tool. The page carries the accounts, holdings, allocation, movers, events and comparison sections.
+- **The page.** `render_brief.py` turns the saved result into one self-contained HTML page for the Artifact tool. The page carries the accounts, holdings, allocation, movers, events and comparison sections. Space comes at a premium, above all in the first screen: with `--history` the chart sits beside Headlines and Accounts beside Upcoming events, so no card leaves half a row empty.
 - **More detail.** Read `references/how-figures-are-built.md` before answering how cash, concentration, sector exposure, a loan payment date or a headline's `answer` was computed, why a source is missing from the headlines, or what the page contains.
 - **Other skills.** Drift against targets and what to rebalance belong to portfolio-plan, a single holding's outlook to trading or valuation, and every order to trading. Follow-up questions about the numbers are answered under "The analysis" below.
 

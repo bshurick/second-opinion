@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.18.5
+
+- brief page: Performance vs. the market sits beside Headlines in the first screen, and Accounts beside Upcoming events, so no card leaves half a row empty; when one card of a pair is hidden, the other takes the whole row. Headlines shows seven rows beside the chart.
+- brief page: the performance chart opens on the last month (1M), or All when the history is shorter, and draws at its card's width so its labels stay full size; under 520px wide the date axis names the day for a range under four months (Nov 18) and the month and year for a longer one (Feb '26).
+- brief page: Upcoming events wraps only its Event column, so dates stay on one line.
+- shared page toolkit: the line chart takes an optional `width`; every other page draws as before.
+- skill style guide and portfolio-analysis: space on a page is scarce, the first screen most of all.
+
 ## 1.18.4
 
 - brief page: Accounts draw each account's day change as a green or red bar from one zero line, with the dollar and percent change beside it and the value and share under the name; an account whose move is partly estimated from a public fund is marked "est.", one with no quotes shows "—", and an empty account is left out with a note.
