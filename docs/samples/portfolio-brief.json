@@ -35,7 +35,10 @@
    "cash_adjusted_for_money_market": 0.0,
    "total_value": 168000.0,
    "weight": 0.4073,
-   "position_count": 5
+   "position_count": 5,
+   "day_change": 763.69,
+   "day_change_pct": 0.0049,
+   "day_change_estimated": false
   },
   {
    "account_id": "sample-roth",
@@ -48,7 +51,10 @@
    "cash_adjusted_for_money_market": 0.0,
    "total_value": 74500.0,
    "weight": 0.1806,
-   "position_count": 3
+   "position_count": 3,
+   "day_change": -250.12,
+   "day_change_pct": -0.0035,
+   "day_change_estimated": false
   },
   {
    "account_id": "sample-401k",
@@ -61,7 +67,10 @@
    "cash_adjusted_for_money_market": 0.0,
    "total_value": 170000.0,
    "weight": 0.4121,
-   "position_count": 2
+   "position_count": 2,
+   "day_change": 628.48,
+   "day_change_pct": 0.0038,
+   "day_change_estimated": false
   }
  ],
  "positions": [
@@ -730,31 +739,31 @@
  "movers": {
   "up": [
    {
-    "symbol": "AAPL",
-    "day_change_pct": 0.018,
-    "day_change": 492.26
-   },
-   {
     "symbol": "VTI",
     "day_change_pct": 0.006,
     "day_change": 967.63
    },
    {
-    "symbol": "COST",
-    "day_change_pct": 0.004,
-    "day_change": 80.2
+    "symbol": "AAPL",
+    "day_change_pct": 0.018,
+    "day_change": 492.26
+   },
+   {
+    "symbol": "VXUS",
+    "day_change_pct": 0.002,
+    "day_change": 81.44
    }
   ],
   "down": [
    {
-    "symbol": "JNJ",
-    "day_change_pct": -0.014,
-    "day_change": -234.28
-   },
-   {
     "symbol": "MSFT",
     "day_change_pct": -0.009,
     "day_change": -252.25
+   },
+   {
+    "symbol": "JNJ",
+    "day_change_pct": -0.014,
+    "day_change": -234.28
    },
    {
     "symbol": "VNQ",
@@ -789,6 +798,15 @@
   }
  ],
  "news": {
+  "VTI": [
+   {
+    "title": "Sample story: Broad US stocks edge higher ahead of next week's rate decision",
+    "publisher": "Sample Wire",
+    "published": "2026-09-15T20:10:00+00:00",
+    "url": "https://example.com/news/us-stocks-edge-higher",
+    "summary": ""
+   }
+  ],
   "AAPL": [
    {
     "title": "Sample story: Apple shares climb as early reviews of the fall lineup land",
@@ -805,21 +823,13 @@
     "summary": ""
    }
   ],
-  "VTI": [
+  "VXUS": [],
+  "MSFT": [
    {
-    "title": "Sample story: Broad US stocks edge higher ahead of next week's rate decision",
+    "title": "Sample story: Microsoft dips as cloud spending questions resurface",
     "publisher": "Sample Wire",
-    "published": "2026-09-15T20:10:00+00:00",
-    "url": "https://example.com/news/us-stocks-edge-higher",
-    "summary": ""
-   }
-  ],
-  "COST": [
-   {
-    "title": "Sample story: Costco August sales preview ahead of fiscal fourth-quarter results",
-    "publisher": "Sample Wire",
-    "published": "2026-09-14T16:45:00+00:00",
-    "url": "https://example.com/news/costco-results-preview",
+    "published": "2026-09-15T17:02:00+00:00",
+    "url": "https://example.com/news/microsoft-cloud-spending",
     "summary": ""
    }
   ],
@@ -836,15 +846,6 @@
     "publisher": "Sample Wire",
     "published": "2026-09-13T13:00:00+00:00",
     "url": "https://example.com/news/healthcare-lags",
-    "summary": ""
-   }
-  ],
-  "MSFT": [
-   {
-    "title": "Sample story: Microsoft dips as cloud spending questions resurface",
-    "publisher": "Sample Wire",
-    "published": "2026-09-15T17:02:00+00:00",
-    "url": "https://example.com/news/microsoft-cloud-spending",
     "summary": ""
    }
   ],

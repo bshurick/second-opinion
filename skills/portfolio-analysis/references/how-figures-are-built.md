@@ -10,7 +10,7 @@ One run does the whole fetch:
 - Positions and balances once per account. SnapTrade allows 10 calls/minute per account.
 - One batched Yahoo download for prices and day changes.
 - One batched Yahoo download for ~5 weeks of closes, which gives the 1w/1m change per position.
-- A holding with no public quote (such as a 401(k) trust) borrows its day, 1w and 1m moves from the retail ETF tracking the same index, matched by name in `summary.LOOKTHROUGH_PROXIES`. These are estimates: the position carries `day_change_proxy`, `DAY_CHANGE_ESTIMATED` names them, and they stay out of the movers. A holding nothing matches stays uncovered and appears in `PARTIAL_QUOTES`.
+- A holding with no public quote (such as a 401(k) trust) borrows its day, 1w and 1m moves from the retail ETF tracking the same index, matched by name in `summary.LOOKTHROUGH_PROXIES`. These are estimates: the position carries `day_change_proxy`, `DAY_CHANGE_ESTIMATED` names them, and they join the movers, which rank by dollar change, marked as estimated and with no news fetched. A holding nothing matches stays uncovered and appears in `PARTIAL_QUOTES`.
 - A sector lookup served from a cache under the plugin data directory. The same cache supplies each symbol's quote type.
 - `news`: up to three dated Yahoo headlines from the last 7 days for each of the day's movers, at most six symbols. `--no-news` skips them.
 
@@ -92,9 +92,9 @@ After the sources run, an enrichment phase fills in `answer`:
 - a one-line intro with a "How to read this page" walkthrough, and hover explanations for every financial term
 - stat tiles for the totals, at the top
 - a headline analysis card under the tiles when `--summary` is given: text the model wrote, limited to 20 words for the headline, 90 for each of the two paragraphs and 70 for the fold (`second_opinion/summary_card.py`). It is the one part of the page whose numbers are not rendered from the JSON. When the summary names a `chart`, the chart sits to the right of the text (below it on a narrow screen), drawn from the snapshot: `day_split` (the single stocks' summed day change, `concentration.single_stock.day_change`, against the rest of the day), `top_movers` (the four largest dollar gains and losses), `vs_market` (the day's percent move against SPY, QQQ and DIA from the history's last two closes; needs `--history`) or `mix` (the allocation buckets as one bar)
-- accounts
+- accounts, each led by its day change (`accounts[].day_change`: the account's own units times each quoted symbol's one-unit move, 0.00 for cash alone, "—" when no position has a quote, "est." when part comes from a proxy ETF), drawn as green or red bars from one zero line, with value and share under the name; an account under $1 that did not move is hidden
+- movers on one dollar scale from the largest gain to the largest loss, estimated funds included and marked, then upcoming events: the day's changes come before what you own
 - an allocation donut by bucket (bonds, US equities, international equities, cash, other), with sector exposure looked through ETFs and mutual funds
-- a sortable holdings table with account filter and search; each row opens a detail panel (what the holding is, one-year price chart, links to the quote page, SEC filings and the company site)
-- movers on one scale from the largest gain to the largest loss, then events, the comparison block and flags
+- a sortable holdings table with account filter and search; each row opens a detail panel (what the holding is, one-year price chart, links to the quote page, SEC filings and the company site); below it the performance card (with `--history`), the comparison block and flags
 - a Headlines card with a collapsed coverage table when the input came from `brief.py`
 - light and dark themes; no external scripts

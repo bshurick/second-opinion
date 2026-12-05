@@ -90,7 +90,13 @@ Output JSON contract (stdout)::
                                                        # cash-like holdings, not just settled cash
       "accounts": [{account_id, name, institution_name, account_type,
                     supports_trading, market_value, cash, cash_adjusted_for_money_market,
-                    total_value, weight, position_count}],          # input order;
+                    total_value, weight, position_count, day_change,
+                    day_change_pct, day_change_estimated}],          # input order;
+                                                       # day_change sums the account's own units
+                                                       # times each quoted symbol's one-unit day
+                                                       # move (0.0 for cash alone, None when no
+                                                       # position has a quote); _estimated is true
+                                                       # when any part came from a proxy ETF;
                                                        # cash_adjusted_for_money_market is the
                                                        # amount subtracted from this account's
                                                        # reported cash because it was already
@@ -237,7 +243,7 @@ Output JSON contract (stdout)::
                                                        # "proxy" marker) counts as "fund" here
                                                        # even when its own quote type says
                                                        # EQUITY (e.g. SPYM)
-      "movers": {"up": [...], "down": [...]},          # up to 3 each, by day_change_pct
+      "movers": {"up": [...], "down": [...]},          # up to 3 each, by day_change ($)
       "events": [{symbol, type, date}] | null,         # date asc; null unless given; an
                                                        # expected fund ex-date adds
                                                        # projected: true and a label
@@ -539,6 +545,7 @@ def _mover(p: dict) -> dict:
         "symbol": p["symbol"],
         "day_change_pct": p["day_change_pct"],
         "day_change": p["day_change"],
+        **({"day_change_proxy": p["day_change_proxy"]} if "day_change_proxy" in p else {}),
     }
 
 
@@ -611,6 +618,7 @@ def run_summary(params: dict) -> dict:
     # --- aggregate lots by symbol ------------------------------------------------
     book: dict[str, dict] = {}
     account_rows: list[dict] = []
+    account_units: list[list[tuple[str, float]]] = []  # per account row: (symbol, units)
     no_basis_mv = 0.0
     mm_value_total = 0.0
     for a in accounts:
@@ -618,6 +626,7 @@ def run_summary(params: dict) -> dict:
         acc_mv = 0.0
         mm_value = 0.0
         cash_bucket_values: list[float] = []
+        held: list[tuple[str, float]] = []
         count = 0
         for p in a.get("positions") or []:
             symbol, name = _symbol_and_name(p)
@@ -645,6 +654,7 @@ def run_summary(params: dict) -> dict:
             row["units"] += units
             row["price"] = row["price"] if row["price"] is not None else price
             row["accounts"].append(a["account_id"])
+            held.append((symbol, units))
             count += 1
             if price is not None:
                 acc_mv += units * price
@@ -716,6 +726,7 @@ def run_summary(params: dict) -> dict:
                 "position_count": count,
             }
         )
+        account_units.append(held)
 
     priced = [r for r in book.values() if r["price"] is not None]
     market_value = sum(r["units"] * r["price"] for r in priced)
@@ -727,6 +738,8 @@ def run_summary(params: dict) -> dict:
     covered_mv = 0.0
     day_change_total = 0.0
     any_quote = False
+    unit_move: dict[str, float] = {}  # symbol -> one unit's day change, for the account figures
+    proxied: set[str] = set()
     for r in book.values():
         mv = r["units"] * r["price"] if r["price"] is not None else None
         q = _quote_for(quotes, r["symbol"])
@@ -741,6 +754,11 @@ def run_summary(params: dict) -> dict:
                 day_pct = pct_in
                 day_change = mv - mv / (1 + pct_in)
             if day_change is not None:
+                unit_move[r["symbol"]] = (
+                    r["price"] - prev if prev is not None and prev > 0 else r["price"] - r["price"] / (1 + pct_in)
+                )
+                if q.get("proxy"):
+                    proxied.add(r["symbol"])
                 any_quote = True
                 covered_mv += mv
                 day_change_total += day_change
@@ -803,8 +821,18 @@ def run_summary(params: dict) -> dict:
         totals["no_cost_basis_pct"] = (
             _ratio(no_basis_mv / market_value) if market_value > 0 else 0.0
         )
-    for row in account_rows:
+    for row, held in zip(account_rows, account_units):
         row["weight"] = _ratio(row["total_value"] / total_value) if total_value > 0 else None
+        # each account's own units times the symbol's one-unit move; None only when the
+        # account holds positions and none of them has a quote (cash alone does not move)
+        moved = [(sym, units) for sym, units in held if sym in unit_move]
+        acc_day = sum(units * unit_move[sym] for sym, units in moved)
+        acc_covered = sum(units * book[sym]["price"] for sym, units in moved)
+        acc_denom = acc_covered - acc_day
+        quoted_none = bool(held) and not moved
+        row["day_change"] = None if quoted_none else _money(acc_day)
+        row["day_change_pct"] = _ratio(acc_day / acc_denom) if moved and acc_denom > 0 else (None if quoted_none else 0.0)
+        row["day_change_estimated"] = any(sym in proxied for sym, _ in moved)
         for key in ("market_value", "cash", "cash_adjusted_for_money_market", "total_value"):
             row[key] = _money(row[key])
 
@@ -1151,15 +1179,16 @@ def run_summary(params: dict) -> dict:
         }
 
     # --- movers ----------------------------------------------------------------------
-    # an estimated move is the proxy ETF's, not news about the holding, so it is not a mover
-    quoted = [p for p in positions if p["day_change_pct"] is not None and "day_change_proxy" not in p]
+    # ranked by dollars, so the holding that moved the total most is always listed; a fund
+    # priced from a proxy ETF joins them, carrying day_change_proxy to mark it estimated
+    quoted = [p for p in positions if p["day_change"] is not None]
     ups = sorted(
-        (p for p in quoted if p["day_change_pct"] > 0),
-        key=lambda p: (-p["day_change_pct"], p["symbol"]),
+        (p for p in quoted if p["day_change"] > 0),
+        key=lambda p: (-p["day_change"], p["symbol"]),
     )
     downs = sorted(
-        (p for p in quoted if p["day_change_pct"] < 0),
-        key=lambda p: (p["day_change_pct"], p["symbol"]),
+        (p for p in quoted if p["day_change"] < 0),
+        key=lambda p: (p["day_change"], p["symbol"]),
     )
     movers = {
         "up": [_mover(p) for p in ups[:_TOP_MOVERS]],

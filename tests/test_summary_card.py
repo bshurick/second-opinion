@@ -45,7 +45,7 @@ def test_load_rejects_a_missing_required_field(tmp_path, missing):
 
 
 @pytest.mark.parametrize(
-    "field,limit", [("headline", 20), ("stands_out", 90), ("look_into", 90), ("for_you", 70)]
+    "field,limit", [("headline", 20), ("stands_out", 90), ("look_into", 90), ("for_you", 45)]
 )
 def test_load_enforces_word_limits_at_the_boundary(tmp_path, field, limit):
     assert load(_write(tmp_path, {**GOOD, field: _words(limit)}), TARGETS)[field] == _words(limit)
@@ -226,17 +226,17 @@ def test_load_accepts_for_you_as_topic_points(tmp_path):
 
 
 def test_for_you_points_hold_each_text_to_the_paragraph_limit(tmp_path):
-    ok = [{"topic": "Cash", "text": _words(70)}] * 5
+    ok = [{"topic": "Cash", "text": _words(45)}] * 3
     assert load(_write(tmp_path, {**GOOD, "for_you": ok}), TARGETS)["for_you"] == ok
-    with pytest.raises(InvalidInput, match=r"for_you\[1\] text is 71 words"):
-        load(_write(tmp_path, {**GOOD, "for_you": [POINTS[0], {"topic": "Bonds", "text": _words(71)}]}), TARGETS)
+    with pytest.raises(InvalidInput, match=r"for_you\[1\] text is 46 words"):
+        load(_write(tmp_path, {**GOOD, "for_you": [POINTS[0], {"topic": "Bonds", "text": _words(46)}]}), TARGETS)
 
 
 @pytest.mark.parametrize(
     "bad",
     [
         [],
-        [{"topic": "Cash", "text": "Fine."}] * 6,
+        [{"topic": "Cash", "text": "Fine."}] * 4,
         ["Cash is 51.5%."],
         [{"topic": "Cash"}],
         [{"topic": "Cash", "text": "Fine.", "extra": 1}],
@@ -275,3 +275,27 @@ def test_card_html_with_chart_wraps_text_and_figure() -> None:
     assert '<div class="sum-grid"><div class="sum-text"><p class="summary-head">' in html
     assert '<figure class="sum-chart" id="sum-chart" data-chart="mix">' in html
     assert "sum-grid" not in card_html(GOOD)
+
+
+@pytest.mark.parametrize(
+    "jargon",
+    ["basis points", "12 bps", "the 85th percentile", "futures positioning", "leveraged funds", "asset managers",
+     "a cap-weighted fund", "equal-weight", "duration", "the breakeven rate", "trader class",
+     "The helping side:", "the hurting side"],
+)
+def test_for_you_rejects_finance_jargon(tmp_path, jargon):
+    text = f"Your cash earns 4.2%, and {jargon} matters here."
+    with pytest.raises(InvalidInput, match=r"for_you\[0\] text uses .* plain words"):
+        load(_write(tmp_path, {**GOOD, "for_you": [{"topic": "Your cash", "text": text}]}), TARGETS)
+
+
+def test_for_you_jargon_check_covers_a_plain_string_and_topics(tmp_path):
+    with pytest.raises(InvalidInput, match="plain words"):
+        load(_write(tmp_path, {**GOOD, "for_you": "The 10-year fell 7 basis points."}), TARGETS)
+    with pytest.raises(InvalidInput, match="plain words"):
+        load(_write(tmp_path, {**GOOD, "for_you": [{"topic": "Positioning", "text": "Fine."}]}), TARGETS)
+
+
+def test_jargon_stays_allowed_outside_for_you(tmp_path):
+    summary = {**GOOD, "stands_out": "The VIX sits at its 85th percentile and leveraged funds hold the smallest short."}
+    assert load(_write(tmp_path, summary), TARGETS)["stands_out"] == summary["stands_out"]

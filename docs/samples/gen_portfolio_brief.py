@@ -175,7 +175,7 @@ news = {
     ],
     "VNQ": [],
 }
-news = {m["symbol"]: news[m["symbol"]] for m in res["movers"]["up"] + res["movers"]["down"]}
+news = {m["symbol"]: news.get(m["symbol"], []) for m in res["movers"]["up"] + res["movers"]["down"] if "day_change_proxy" not in m}
 
 # comparison against a saved snapshot on 2026-09-08 (5 sessions back on the same invented series)
 idx_before = DATES.index(date(2026, 9, 8))

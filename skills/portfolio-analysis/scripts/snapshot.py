@@ -502,7 +502,10 @@ def build(args: list[str]) -> dict:
     news: dict | None = None
     if not ns.no_news:
         movers = result.get("movers") or {}
-        mover_symbols = [m["symbol"] for m in (movers.get("up") or []) + (movers.get("down") or [])][:6]
+        # an estimated fund's move is its index's, not news about the holding: no news for it
+        mover_symbols = [
+            m["symbol"] for m in (movers.get("up") or []) + (movers.get("down") or []) if "day_change_proxy" not in m
+        ][:6]
         if mover_symbols:
             news = {}
             for sym in mover_symbols:

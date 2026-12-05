@@ -9,9 +9,10 @@ Summary file: ``{"headline", "stands_out", "look_into", "for_you"?}``. The first
 strings. Links take the form ``[label](section-id)``, in ``look_into`` only, and the page declares
 which ids exist.
 
-``for_you`` is the one part that goes deep, because it sits folded: a list of one to five
-``{"topic", "text"}`` points, each topic a short label and each text its own paragraph. A plain
-string is still read as one unlabelled paragraph.
+``for_you`` sits folded and speaks plainly: a list of one to three ``{"topic", "text"}`` points,
+each topic a short plain label and each text a short paragraph, only for the readings that matter most
+to the person's money. A plain string is still read as one unlabelled paragraph. Finance terms in
+``FOR_YOU_JARGON_RE`` are rejected there.
 
 ``chart`` is optional: the name of one chart the page draws beside the text. A page declares
 which charts it offers by passing ``charts`` to ``load``; a page that passes none rejects the key,
@@ -40,8 +41,8 @@ FORBIDDEN_VERB_RE = re.compile(r"\b(recommend\w*|advis\w*|should|suggest\w*)\b",
 
 HEADLINE_WORDS = 20
 PARAGRAPH_WORDS = 90
-FOR_YOU_WORDS = 70  # per paragraph: the plain string, or each point's text
-FOR_YOU_POINTS = 5
+FOR_YOU_WORDS = 45  # per paragraph: the plain string, or each point's text
+FOR_YOU_POINTS = 3
 FOR_YOU_TOPIC_WORDS = 4
 CHART_NOTE_WORDS = 25
 WORD_LIMITS = {
@@ -52,6 +53,14 @@ WORD_LIMITS = {
     "for_you": FOR_YOU_WORDS,
 }
 REQUIRED = ("headline", "stands_out", "look_into")
+
+# "What this means for you" is written for someone who does not speak finance: these terms are
+# rejected there, so a page cannot drift back into a report. Elsewhere on the card they stay allowed.
+FOR_YOU_JARGON_RE = re.compile(
+    r"\b(basis points?|bps|percentiles?|positioning|leveraged funds?|asset managers?|cap-weight\w*|"
+    r"equal-weight\w*|duration|breakevens?|trader class\w*|helping side|hurting side)\b",
+    re.IGNORECASE,
+)
 
 # Any target at all, so a mistyped one is rejected rather than printed as literal brackets.
 _LINK_RE = re.compile(r"\[([^\]]+)\]\(([^)]*)\)")
@@ -75,10 +84,13 @@ def _check_field(field: str, value: object, targets: set[str]) -> None:
     found = FORBIDDEN_VERB_RE.search(value)
     if found:
         raise InvalidInput(f"summary {field} uses the forbidden word {found.group(0)!r}")
+    jargon = FOR_YOU_JARGON_RE.search(value) if field == "for_you" else None
+    if jargon:
+        raise InvalidInput(f"summary {field} uses {jargon.group(0)!r}; this section takes plain words")
 
 
 def _check_for_you(value: object, targets: set[str]) -> None:
-    """A plain paragraph, or one to five {"topic", "text"} points held to the same rules each."""
+    """A plain paragraph, or one to three {"topic", "text"} points held to the same rules each."""
     if isinstance(value, str):
         _check_field("for_you", value, targets)
         return
@@ -96,6 +108,8 @@ def _check_for_you(value: object, targets: set[str]) -> None:
             raise InvalidInput(f"summary for_you[{i}] topic is over {FOR_YOU_TOPIC_WORDS} words")
         if _LINK_RE.search(topic) or FORBIDDEN_VERB_RE.search(topic):
             raise InvalidInput(f"summary for_you[{i}] topic cannot hold a link or a forbidden word")
+        if FOR_YOU_JARGON_RE.search(topic):
+            raise InvalidInput(f"summary for_you[{i}] topic uses {FOR_YOU_JARGON_RE.search(topic).group(0)!r}; this section takes plain words")
         try:
             _check_field("for_you", point["text"], targets)
         except InvalidInput as exc:

@@ -98,6 +98,39 @@ LATER_CHANGES = [
     ('<div id="sectors"></div></div>\n  <div class="card" id="movers-card">',
      '<div id="sectors"></div></div>\n</div>\n<section class="card" id="movers-card">'),
     ('<div id="movers"></div></div>\n</div>', '<div id="movers"></div></section>'),
+    # what moved comes first: Movers and Events under Accounts, accounts lead with the day's move, movers by dollars
+    ('<section class="card" id="movers-card"><h2>Movers today</h2><p class="sub">The holdings that moved most today, with the newest dated story for each.</p><div id="movers"></div></section>\n',
+     ''),
+    ('<section class="card" id="events-card" hidden><h2>Upcoming events</h2><p class="sub">Earnings and dividend dates for what you hold, and your next loan and card payments.</p><div class="twrap" id="events"></div><button type="button" class="chip" id="ev-more" hidden></button></section>\n',
+     ''),
+    ('  <div class="card" id="accounts-card"><h2>Accounts</h2><p class="sub">Each connected account’s value and its share of the total.</p><div id="accounts"></div></div>\n</div>\n',
+     '  <div class="card" id="accounts-card"><h2>Accounts</h2><p class="sub">How each account moved today, with its value and share of the total.</p><div id="accounts"></div></div>\n</div>\n<section class="card" id="movers-card"><h2>Movers today</h2><p class="sub">The holdings that moved your total most today, in dollars, with the newest dated story for each stock.</p><div id="movers"></div></section>\n<section class="card" id="events-card" hidden><h2>Upcoming events</h2><p class="sub">Earnings and dividend dates for what you hold, and your next loan and card payments.</p><div class="twrap" id="events"></div><button type="button" class="chip" id="ev-more" hidden></button></section>\n'),
+    ("  F.bars(g('accounts'), accts.map((a, i) => ({label: a.name || a.account_id, share: a.weight, color: F.S[i % 8], text: F.money(a.total_value, 0) + ' · ' + F.pct(a.weight),\n",
+     "  // the day's move leads each row; value and share follow. '—' when an older snapshot or an\n  // unquoted account has no day figure, est. when part of it comes from a proxy ETF\n  const acctDay = a => F.isNum(a.day_change) ? `${F.moneyS(a.day_change)} (${F.pct(a.day_change_pct, 2, true)})${a.day_change_estimated ? ' est.' : ''}` : '—';\n  F.bars(g('accounts'), accts.map((a, i) => ({label: a.name || a.account_id, share: a.weight, color: F.S[i % 8], text: acctDay(a) + ' · ' + F.money(a.total_value, 0) + ' · ' + F.pct(a.weight),\n"),
+    ("    tip: `<b>${F.esc(a.name)}</b> ${F.esc(a.institution_name || '')}<br>${F.esc(a.account_type || '')}${a.supports_trading ? ' · trading' : ' · read-only'}<br>cash ${F.money(a.cash)} · ${a.position_count ?? '—'} positions${F.isNum(a.cash_adjusted_for_money_market) && a.cash_adjusted_for_money_market > 0 ? ` · ${F.money(a.cash_adjusted_for_money_market)} held as a money-market fund` : ''}`})));\n  // allocation",
+     "    tip: `<b>${F.esc(a.name)}</b> ${F.esc(a.institution_name || '')}<br>${F.esc(a.account_type || '')}${a.supports_trading ? ' · trading' : ' · read-only'}<br>cash ${F.money(a.cash)} · ${a.position_count ?? '—'} positions${F.isNum(a.cash_adjusted_for_money_market) && a.cash_adjusted_for_money_market > 0 ? ` · ${F.money(a.cash_adjusted_for_money_market)} held as a money-market fund` : ''}`})));\n  g('accounts').querySelectorAll('.bar .n').forEach((n, i) => { if (accts[i] && F.isNum(accts[i].day_change)) n.classList.add(F.cls(accts[i].day_change)); });\n  // allocation"),
+    ('  // one scale, largest gain to largest loss, so the losers end with the biggest drop\n',
+     '  // one dollar scale, largest gain to largest loss, so the losers end with the biggest drop\n'),
+    ('  const mv = [...(M.up || []), ...(M.down || [])].sort((a, b) => (b.day_change_pct || 0) - (a.day_change_pct || 0));\n',
+     '  const mv = [...(M.up || []), ...(M.down || [])].sort((a, b) => (b.day_change || 0) - (a.day_change || 0));\n'),
+    ('    const max = Math.max(...mv.map(m => Math.abs(m.day_change_pct || 0)), 1e-9);\n',
+     '    const max = Math.max(...mv.map(m => Math.abs(m.day_change || 0)), 1e-9);\n'),
+    ("      fill.style.width = (100 * Math.abs(m.day_change_pct || 0) / max) + '%'; fill.style.background = m.day_change_pct >= 0 ? 'var(--up)' : 'var(--down)';\n",
+     "      fill.style.width = (100 * Math.abs(m.day_change || 0) / max) + '%'; fill.style.background = m.day_change >= 0 ? 'var(--up)' : 'var(--down)';\n"),
+    ("      row.appendChild(F.el('span', {class: 'n ' + F.cls(m.day_change_pct)}, `${F.pct(m.day_change_pct, 2, true)} · ${F.moneyS(m.day_change)}`));\n",
+     "      row.appendChild(F.el('span', {class: 'n ' + F.cls(m.day_change_pct)}, `${F.moneyS(m.day_change)} · ${F.pct(m.day_change_pct, 2, true)}${m.day_change_proxy ? ' est.' : ''}`));\n"),
+    ("      if (D.news && !items.length) ul.appendChild(F.el('li', {class: 'muted'}, 'no dated story in the last 7 days'));\n",
+     "      if (D.news && !m.day_change_proxy && !items.length) ul.appendChild(F.el('li', {class: 'muted'}, 'no dated story in the last 7 days'));\n"),
+    ("  F.help(g('accounts-card'), {lead: 'Each connected account’s value and its share of everything you hold.',\n",
+     "  F.help(g('accounts-card'), {lead: 'How each account moved today, then its value and share of everything you hold. An est. marks a move partly estimated from a public fund that tracks the same index.',\n"),
+    ("  F.help(g('movers-card'), {lead: 'The holdings that moved most today, by percentage, with the dollar change beside each.',\n",
+     "  F.help(g('movers-card'), {lead: 'The holdings that moved your total most today, by dollar change, with the percentage beside each. An est. marks a fund priced from a public fund that tracks the same index; it gets no stories.',\n"),
+    ("Movers are today's biggest percentage changes, with recent headlines as context.", 'Movers are the holdings that moved your total most today, in dollars, with recent headlines for stocks as context.'),
+    # accounts as diverging bars of the day's move, value and share under the name, empty accounts hidden
+    ('<style>#holdings td.l{white-space:normal;min-width:120px}#hold-more,#ev-more{margin-top:10px}.grid2>section{margin-bottom:0}</style>',
+     '<style>#holdings td.l{white-space:normal;min-width:120px}#hold-more,#ev-more{margin-top:10px}.grid2>section{margin-bottom:0}#accounts{display:grid;grid-template-columns:minmax(0,180px) minmax(0,1fr) auto;gap:14px 12px;align-items:center;align-content:start}.acct-row{display:contents}#accounts>.note{grid-column:1/-1;margin:0}.acct-row .nm{display:block;color:var(--ink);font-weight:500}.acct-row .acct-sub{display:block;font-size:12.5px;color:var(--muted);font-variant-numeric:tabular-nums}.acct-track{position:relative;height:14px}.acct-axis{position:absolute;top:-4px;bottom:-4px;width:1px;background:var(--ring)}.acct-bar{position:absolute;top:0;height:14px}.acct-bar.up{border-radius:0 4px 4px 0}.acct-bar.down{border-radius:4px 0 0 4px}.acct-row .val{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums;color:var(--ink)}.acct-row .est{color:var(--muted)}@media (max-width:600px){#accounts{grid-template-columns:minmax(0,1fr) minmax(48px,25%) auto;gap:12px 8px}}</style>'),
+    ("  // the day's move leads each row; value and share follow. '—' when an older snapshot or an\n  // unquoted account has no day figure, est. when part of it comes from a proxy ETF\n  const acctDay = a => F.isNum(a.day_change) ? `${F.moneyS(a.day_change)} (${F.pct(a.day_change_pct, 2, true)})${a.day_change_estimated ? ' est.' : ''}` : '—';\n  F.bars(g('accounts'), accts.map((a, i) => ({label: a.name || a.account_id, share: a.weight, color: F.S[i % 8], text: acctDay(a) + ' · ' + F.money(a.total_value, 0) + ' · ' + F.pct(a.weight),\n    tip: `<b>${F.esc(a.name)}</b> ${F.esc(a.institution_name || '')}<br>${F.esc(a.account_type || '')}${a.supports_trading ? ' · trading' : ' · read-only'}<br>cash ${F.money(a.cash)} · ${a.position_count ?? '—'} positions${F.isNum(a.cash_adjusted_for_money_market) && a.cash_adjusted_for_money_market > 0 ? ` · ${F.money(a.cash_adjusted_for_money_market)} held as a money-market fund` : ''}`})));\n  g('accounts').querySelectorAll('.bar .n').forEach((n, i) => { if (accts[i] && F.isNum(accts[i].day_change)) n.classList.add(F.cls(accts[i].day_change)); });\n",
+     '  // the day\'s move as diverging bars on one zero axis: green right, red left; value and share sit\n  // under the name. \'—\' and no bar when an older snapshot or an unquoted account has no day figure,\n  // est. when part of it comes from a proxy ETF. An account worth under $1 that did not move is left out.\n  const visA = accts.filter(a => Math.abs(a.total_value || 0) >= 1 || (F.isNum(a.day_change) && a.day_change !== 0));\n  const hidA = accts.length - visA.length;\n  const movesA = visA.map(a => F.isNum(a.day_change) ? a.day_change : 0);\n  const loA = Math.min(0, ...movesA), hiA = Math.max(0, ...movesA), spanA = (hiA - loA) || 1, xA = v => (v - loA) / spanA * 100;\n  g(\'accounts\').innerHTML = visA.map(a => {\n    const d = a.day_change, has = F.isNum(d);\n    const bar = has && d !== 0 ? `<span class="acct-bar ${d > 0 ? \'up\' : \'down\'}" style="left:${Math.min(xA(0), xA(d))}%;width:${Math.max(Math.abs(xA(d) - xA(0)), 0.8)}%;background:${d > 0 ? \'var(--up)\' : \'var(--down)\'}"></span>` : \'\';\n    const val = has ? `${F.moneyS(d)} · ${F.pct(a.day_change_pct, 2, true)}${a.day_change_estimated ? \' <span class="est">est.</span>\' : \'\'}` : \'—\';\n    return `<div class="acct-row"><div><span class="nm">${F.esc(a.name || a.account_id)}</span><span class="acct-sub">${F.money(a.total_value, 0)} · ${F.pct(a.weight)}</span></div>` +\n      `<div class="acct-track"><span class="acct-axis" style="left:${xA(0)}%"></span>${bar}</div><div class="val">${val}</div></div>`;\n  }).join(\'\') + (hidA ? `<p class="note">${hidA} empty account${hidA === 1 ? \'\' : \'s\'} not shown</p>` : \'\');\n  g(\'accounts\').querySelectorAll(\'.acct-row\').forEach((row, i) => { const a = visA[i];\n    F.bindTip(row, `<b>${F.esc(a.name)}</b> ${F.esc(a.institution_name || \'\')}<br>${F.esc(a.account_type || \'\')}${a.supports_trading ? \' · trading\' : \' · read-only\'}<br>cash ${F.money(a.cash)} · ${a.position_count ?? \'—\'} positions${F.isNum(a.cash_adjusted_for_money_market) && a.cash_adjusted_for_money_market > 0 ? ` · ${F.money(a.cash_adjusted_for_money_market)} held as a money-market fund` : \'\'}`); });\n'),
 ]
 
 
@@ -121,7 +154,6 @@ def test_render_with_history_has_card_picker_ranges() -> None:
     assert 'id="perf-card"' in html and 'id="perf-account"' in html and "Performance vs. the market" in html
     for r in ("1M", "3M", "YTD", "1Y", "All"):
         assert f"'{r}'" in html
-    assert html.index('id="tiles"') < html.index('id="headlines-card"') < html.index('id="accounts-card"') < html.index('id="holdings-card"') < html.index('id="perf-card"') < html.index('id="events-card"')
     assert '"history":' in html
 
 
@@ -310,3 +342,62 @@ def test_page_with_history_passes_help_audit(tmp_path) -> None:
     a = audit_html(load_script(SCRIPT).build(SNAP, None, _history()), tmp_path)
     assert_page_help(a)
     assert any(c["h2"].startswith("Performance vs. the market") for c in a["cards"])
+
+
+def test_change_cards_come_before_what_you_own() -> None:
+    html = load_script(SCRIPT).build({**SNAP, "comparison": None}, None, _history())
+    body = html
+    order = ["tiles", "headlines-card", "accounts-card", "movers-card", "events-card", "alloc-card",
+             "sector-card", "holdings-card", "perf-card", "compare-card", "flags-section"]
+    at = [body.index(f'id="{i}"') for i in order]
+    assert at == sorted(at), [order[i] for i in range(len(order)) if at[i] != sorted(at)[i]]
+
+
+def _accounts_js(html: str) -> str:
+    return html[html.index("// accounts"):html.index("// allocation")]
+
+
+def test_accounts_card_leads_with_day_change() -> None:
+    snap = json.loads(json.dumps(SNAP))
+    snap["accounts"][0].update(day_change=-366.86, day_change_pct=-0.0024, day_change_estimated=True)
+    html = load_script(SCRIPT).build(snap)
+    assert "How each account moved today, with its value and share of the total." in html
+    js = _accounts_js(html)
+    assert "a.day_change" in js and "est." in js and "a.day_change_estimated" in js
+
+
+def test_accounts_card_draws_the_day_move_as_diverging_bars() -> None:
+    js = _accounts_js(load_script(SCRIPT).build(SNAP))
+    assert "F.bars(g('accounts')" not in js  # the bar is the day's move, not the account's share
+    assert "acct-bar" in js and "acct-axis" in js
+    assert "var(--up)" in js and "var(--down)" in js  # colour says up or down, not which account
+    assert 'class="acct-sub"' in js  # value and share sit under the name
+
+
+def test_accounts_card_hides_empty_accounts_with_a_note() -> None:
+    js = _accounts_js(load_script(SCRIPT).build(SNAP))
+    assert "empty account" in js and "not shown" in js
+
+
+def test_accounts_card_renders_an_old_snapshot_without_day_change() -> None:
+    snap = json.loads(json.dumps(SNAP))
+    for a in snap["accounts"]:
+        for k in ("day_change", "day_change_pct", "day_change_estimated"):
+            a.pop(k, None)
+    html = load_script(SCRIPT).build(snap)
+    js = _accounts_js(html)
+    assert "F.isNum(a.day_change)" in js and "'—'" in js
+
+
+def test_movers_mark_estimated_rows() -> None:
+    html = load_script(SCRIPT).build(SNAP)
+    js = html[html.index("// movers"):html.index("for (const n of items)")]
+    assert "m.day_change_proxy" in js and "est." in js
+    assert "(b.day_change || 0) - (a.day_change || 0)" in js
+    assert "!m.day_change_proxy &&" in js  # no "no dated story" line under an estimated fund
+
+
+def test_walkthrough_describes_movers_by_dollars() -> None:
+    html = load_script(SCRIPT).build(SNAP)
+    assert "biggest percentage changes" not in html
+    assert "Movers are the holdings that moved your total most today, in dollars" in html

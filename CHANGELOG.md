@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.18.4
+
+- brief page: Accounts draw each account's day change as a green or red bar from one zero line, with the dollar and percent change beside it and the value and share under the name; an account whose move is partly estimated from a public fund is marked "est.", one with no quotes shows "—", and an empty account is left out with a note.
+- brief page: Movers rank by dollar change, so the holding that moved the total most is always listed; a 401(k) fund priced from a public fund joins them, marked "est.", with no stories fetched for it.
+- brief page: what moved comes first. Movers and Upcoming events sit under Headlines and Accounts; Allocation, Sectors, Holdings and the performance card follow.
+- brief and market pages: "What this means for you" speaks plainly and picks only what matters most: one to three short points of 45 words at most, led by what happened to your money in dollars. The card rejects finance jargon there (basis points, percentile, positioning and the like), which stays in "What stands out".
+
 ## 1.18.3
 
 - brief page: Headlines and Accounts share a row, so the short Accounts card no longer leaves a column of empty space; with no headlines, Accounts runs full width.

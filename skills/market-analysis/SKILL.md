@@ -193,7 +193,7 @@ Use this case for "who is buying", "is money leaving equities", "are institution
 
 A small card under the stat tiles: a headline, "What stands out", "What to look into", a folded "What this means for you" and an optional chart to the right. The file is `{"headline", "stands_out", "look_into", "for_you", "chart", "chart_note"}`, where `for_you` is a list such as `[{"topic": "Cash", "text": "..."}]`.
 
-- Limits, which `render.py` enforces: `headline` 20 words, `stands_out` 90 and `look_into` 90. `for_you` is up to five `{"topic", "text"}` points, each `topic` up to 4 words and each `text` up to 70. `for_you` is optional and the rest are required.
+- Limits, which `render.py` enforces: `headline` 20 words, `stands_out` 90 and `look_into` 90. `for_you` is one to three `{"topic", "text"}` points, each `topic` up to 4 words and each `text` up to 45, with no finance jargon. `for_you` is optional and the rest are required.
 - `chart` is optional, the one chart beside the text, picked to show the headline's point. Leave it out when none fits.
 - `chart_note` is optional and needs `chart`: one line of up to 25 words saying why this chart shows the headline's point, such as "Three of the four trader classes sit at the edge of their year." The chart adds its own line reading the figures.
 
@@ -205,7 +205,7 @@ A small card under the stat tiles: a headline, "What stands out", "What to look 
 | `trend_gaps` | The 200-, 100- and 50-week gaps, each with its neutral zone and median | Where the index sits against its trend |
 | `yield_moves` | The week's change in the 13-week, 5-, 10- and 30-year Treasury yields, in basis points | A move in rates |
 - Links take the form `[Sectors](sec-card)`, in `look_into` only, to these ids: `trend-card`, `rates-card`, `idx-card`, `pos-card`, `sec-card`, `etf-card`, `cash-card`, `short-card`, `flags-section`.
-- Every number comes from this run's script output, quoted as the script gives it.
+- Every number comes from this run's script output, quoted as the script gives it. "What this means for you" rounds them the way a person says them.
 - Lead with what is unusual today, not a tour of the page. Say plainly when nothing stands out.
 - Separate data from inference, using words like "may" for inference.
 - Carry dates when a reading is older than the page's prices.
@@ -214,29 +214,19 @@ A small card under the stat tiles: a headline, "What stands out", "What to look 
 - `for_you` takes portfolio numbers only from a read taken on this run or today, never from memory. Non-numeric context from memory or the profile is allowed, such as a paycheck and stock awards both depending on one employer.
 - A file that breaks a rule exits 2 with `error` naming the rule and writes no page. Rewrite the file and render again.
 
-"What this means for you" is the deep part of the card. The other three fields describe the page. This one works out what the readings do to this person's accounts, and it sits folded, so it has room.
+"What this means for you" answers one question for someone who does not speak finance: what did today do to my money? It sits folded under the card.
 
-- Write one point per asset class the person owns, largest first by value, up to five. A class no reading touches gets no point.
-- Build each point from two results: this run's market output and today's accounts read (`DIR/portfolio.json`: `allocation`, `sector_weights`, `positions`).
-- Each point carries four things: the reading with its number and date, the holding with its value and weight, the mechanism that links the two, and the side that helps and the side that hurts.
-- Do the arithmetic when the outputs give both numbers, and show both: a weight times a move is a contribution to the day, and a cash balance times a rate is a year of interest at today's rate. Label the result as arithmetic at today's figures.
-- Say where the data stops. A fund is not looked through, so a sector reading reaches an index fund only through the index.
-- A point that restates a weight or a day change with no market reading beside it is a recap. Cut it or finish it.
+- Pick, don't cover. Write one to three points, only for the readings that moved the person's money most today or are unusual. Leave out every asset class nothing happened to. When nothing matters much, write one sentence that says so.
+- Lead with their dollars. Each point opens with what happened to their money, in dollars, then the reading behind it in plain words. Show rates as levels ("the 10-year rate dipped to 5.01%"), not as changes in basis points or ranks.
+- Keep it short. Use two or three short sentences per point, 45 words at most. The label is a plain name for the money, such as "Your cash", "Your 401(k)" or "Amazon".
+- Mention a risk or the other side in one clause, and only when it changes the picture. There is no fixed helping-and-hurting template.
+- Use numbers from this run's output or today's accounts read only. Round them the way a person says them ($303,000, about 4.2%). Arithmetic is fine when both numbers are in the output, such as a cash balance times a rate for a year of interest.
+- Say what the data cannot see in one clause when it changes the point. For example, a 401(k) fund's move is estimated from a public fund.
+- The card rejects jargon in this section: basis points, percentile, positioning, leveraged funds, asset managers, cap-weight, equal-weight, duration, breakeven, trader class, and "helping side" or "hurting side". Those readings belong in "What stands out".
 
-Readings to trace for each asset class:
+Before: `{"topic": "Cash", "text": "Cash and money-market funds are $303,392.56, 50.9% of the accounts. They earn close to the 13-week bill yield of 4.213%, about $12,782 a year at today's rate. The helping side: bill yields rose this week. The hurting side: this cash sits out any rebound."}`
 
-| The person owns | Readings to trace |
-|---|---|
-| Cash and money-market funds | The 13-week bill yield and the fed funds rate set what the cash earns. Their change over the week and the year says which way that income is heading. Retail money-fund assets, with their date, show whether households are adding to cash. |
-| Bonds and bond funds | The 2-, 10- and 30-year yield changes in basis points: a bond fund's price moves against yields. The 10-year against the 13-week spread, for what longer bonds pay over cash. Asset-manager and leveraged-fund positioning in Treasury futures, with the report date. |
-| Stock index funds | The S&P 500's move, the three trend gaps in the order 200-, 100- and 50-week, and equal-weight against cap-weight returns for a cap-weighted fund. S&P 500 futures positioning per trader class and SPY flows with their dates. |
-| Single stocks and sector tilts | The person's sector weights against each sector fund's day and week move. That sector's fund flow and futures positioning, and a holding that appears in a sector fund's `top_holdings`. |
-| International stocks | The dollar index and its week change: a rising dollar cuts the dollar value of foreign shares. Dollar index futures positioning. |
-| Pay and stock awards from one employer | The employer's sector move, as non-numeric context from memory or the profile. |
-
-Before: "Cash and money-market funds are 51.5% and bonds 26.5%, so US stocks (19.4%) carry most of the move."
-
-After: `{"topic": "Cash", "text": "Cash and money-market funds are $298,340, 51.5% of the accounts. They earn close to the 13-week bill yield of 4.122%, about $12,300 a year at today's rate. The fed funds rate sets that income, and it has not moved this week. The helping side: this half of the accounts sat out the S&P 500's 8.05% week. The hurting side: it also sits out any rebound."}`
+After: `{"topic": "Your cash", "text": "Half your money, about $303,000, sits in cash funds earning around 4.2%. That's roughly $12,800 a year. Rates didn't move this week, so that income holds steady."}`
 
 What to look for on this page:
 

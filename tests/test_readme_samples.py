@@ -1,6 +1,7 @@
 """The README screenshots come from fictional fixtures in docs/samples; keep them renderable and linked."""
 from __future__ import annotations
 
+import json
 import re
 
 import pytest
@@ -73,3 +74,8 @@ def test_market_sample_says_it_is_invented() -> None:
     assert all(v.startswith("Sample data:") for v in flows["sources"].values())
     assert flows["notes"][0].startswith("Sample data:")
     assert json.loads((SAMPLES / "market-indices.json").read_text())["trend"]["note"].startswith("Sample data:")
+
+
+def test_brief_sample_carries_the_account_day_change() -> None:
+    snap = json.loads((PLUGIN_ROOT / "docs/samples/portfolio-brief.json").read_text())
+    assert all("day_change" in a for a in snap["accounts"])

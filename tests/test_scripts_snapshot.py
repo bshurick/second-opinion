@@ -1857,12 +1857,39 @@ def test_snapshot_never_proxies_a_holding_with_its_own_quote(monkeypatch, capsys
     assert "day_change_proxy" not in _position(out, "BND")
 
 
-def test_snapshot_leaves_estimated_funds_out_of_the_movers(monkeypatch, capsys) -> None:
+def test_snapshot_ranks_movers_by_dollars_with_estimated_funds(monkeypatch, capsys) -> None:
     _proxy_quote_setup(monkeypatch, _proxy_day_changes)
     rc, out = run_json(load_script("portfolio-analysis/scripts/snapshot.py"), ["--no-news"], capsys)
     assert rc == 0, out
     assert [m["symbol"] for m in out["movers"]["up"]] == ["AAPL"]
-    assert out["movers"]["down"] == []
+    down = out["movers"]["down"]
+    assert [m["symbol"] for m in down] == ["QBN5"]  # VOO's -2% on $4,000, estimated
+    assert down[0]["day_change_proxy"] == "VOO"
+    assert "day_change_proxy" not in out["movers"]["up"][0]
+
+
+def test_snapshot_fetches_no_news_for_an_estimated_mover(monkeypatch, capsys) -> None:
+    _proxy_quote_setup(monkeypatch, _proxy_day_changes)
+    calls: list[str] = []
+
+    def recent_news(symbol, *args, **kwargs):
+        calls.append(symbol)
+        return []
+
+    monkeypatch.setattr(market, "recent_news", recent_news)
+    rc, out = run_json(load_script("portfolio-analysis/scripts/snapshot.py"), [], capsys)
+    assert rc == 0, out
+    assert calls == ["AAPL"]
+    assert "QBN5" not in out["news"]
+
+
+def test_summary_movers_rank_by_dollars_not_percent() -> None:
+    params = {
+        "accounts": [_acct("a", [_pos("XSM", 1, 110.0), _pos("YBG", 101, 101.0)])],
+        "quotes": {"XSM": {"price": 110.0, "previous_close": 100.0}, "YBG": {"price": 101.0, "previous_close": 100.0}},
+    }
+    result = load_script("portfolio-analysis/scripts/summary.py").run_summary(params)
+    assert [m["symbol"] for m in result["movers"]["up"]] == ["YBG", "XSM"]
 
 
 def test_snapshot_week_and_month_changes_come_from_the_proxy_but_not_its_price_chart(monkeypatch, capsys) -> None:
@@ -2157,3 +2184,61 @@ def test_holdings_and_events_show_a_short_list_with_view_all(tmp_path, capsys) -
     assert rows("events") == (11, 3)
     assert re.search(r'id="hold-more"[^>]*>View all 14 holdings<', dom) and re.search(r'id="ev-more"[^>]*>View all 11 events<', dom)
     assert re.search(r'id="count"[^>]*>top 10 of 14<', dom)
+
+
+def _pos(symbol: str, units: float, price: float) -> dict:
+    return {"symbol": {"symbol": {"symbol": symbol, "description": symbol}}, "units": units, "price": price}
+
+
+def _acct(account_id: str, positions: list[dict], cash: float = 0.0) -> dict:
+    return {"account_id": account_id, "positions": positions,
+            "balances": [{"currency": {"code": "USD"}, "cash": cash, "buying_power": cash}]}
+
+
+def _account_row(result: dict, account_id: str) -> dict:
+    return next(a for a in result["accounts"] if a["account_id"] == account_id)
+
+
+def test_summary_account_day_change_splits_a_shared_symbol() -> None:
+    params = {
+        "accounts": [
+            _acct("a", [_pos("AAPL", 10, 110.0)]),
+            _acct("b", [_pos("AAPL", 30, 110.0), _pos("SPAXX", 1000, 1.0)]),
+        ],
+        "quotes": {"AAPL": {"price": 110.0, "previous_close": 100.0}, "SPAXX": {"price": 1.0, "previous_close": 1.0}},
+    }
+    result = load_script("portfolio-analysis/scripts/summary.py").run_summary(params)
+    a, b = _account_row(result, "a"), _account_row(result, "b")
+    assert a["day_change"] == 100.0
+    assert b["day_change"] == 300.0
+    assert a["day_change"] + b["day_change"] == pytest.approx(result["totals"]["day_change"])
+    assert a["day_change_pct"] == pytest.approx(0.10)
+    assert a["day_change_estimated"] is False and b["day_change_estimated"] is False
+
+
+def test_summary_cash_only_account_day_change_is_zero() -> None:
+    params = {
+        "accounts": [_acct("a", [_pos("SPAXX", 1000, 1.0)], cash=50.0), _acct("c", [], cash=25.0)],
+        "quotes": {"SPAXX": {"price": 1.0, "previous_close": 1.0}},
+    }
+    result = load_script("portfolio-analysis/scripts/summary.py").run_summary(params)
+    assert _account_row(result, "a")["day_change"] == 0.0
+    assert _account_row(result, "c")["day_change"] == 0.0
+
+
+def test_summary_unquoted_account_day_change_is_none() -> None:
+    params = {"accounts": [_acct("a", [_pos("AAPL", 10, 110.0)])], "quotes": {}}
+    row = _account_row(load_script("portfolio-analysis/scripts/summary.py").run_summary(params), "a")
+    assert row["day_change"] is None
+    assert row["day_change_pct"] is None
+    assert row["day_change_estimated"] is False
+
+
+def test_summary_proxied_account_day_change_is_estimated() -> None:
+    params = {
+        "accounts": [_acct("a", [_pos("QBN5", 10, 400.0)])],
+        "quotes": {"QBN5": {"day_change_pct": 0.01, "proxy": "VOO"}},
+    }
+    row = _account_row(load_script("portfolio-analysis/scripts/summary.py").run_summary(params), "a")
+    assert row["day_change_estimated"] is True
+    assert row["day_change"] == pytest.approx(4000 - 4000 / 1.01, abs=0.01)

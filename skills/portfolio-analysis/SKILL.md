@@ -235,15 +235,15 @@ Every script prints JSON.
 
 A small card under the total tiles: a headline, "What stands out", "What to look into", a folded "What this means for you" and an optional chart to the right. The file is `{"headline", "stands_out", "look_into", "for_you", "chart", "chart_note"}`, where `for_you` is a list such as `[{"topic": "Cash", "text": "..."}]`.
 
-- Limits, which `render_brief.py` enforces: `headline` 20 words, `stands_out` 90 and `look_into` 90. `for_you` is up to five `{"topic", "text"}` points, each `topic` up to 4 words and each `text` up to 70. `for_you` is optional and the rest are required.
+- Limits, which `render_brief.py` enforces: `headline` 20 words, `stands_out` 90 and `look_into` 90. `for_you` is one to three `{"topic", "text"}` points, each `topic` up to 4 words and each `text` up to 45, with no finance jargon. `for_you` is optional and the rest are required.
 - `chart` is optional, the one chart that shows the headline's point: `day_split` (stocks against funds on the day), `top_movers` (a few holdings made the day), `vs_market` (the day against the market; needs `--history`) or `mix` (where the money sits). `chart_note` (up to 25 words, needs `chart`) says why it fits.
 - Links take the form `[Sectors](sec-card)`, in `look_into` only, to these ids: `headlines-card`, `accounts-card`, `alloc-card`, `sector-card`, `movers-card`, `holdings-card`, `events-card`, `compare-card`, `flags-section`.
-- Every number comes from this run's script output, quoted as the script gives it.
+- Every number comes from this run's script output, quoted as the script gives it. "What this means for you" rounds them the way a person says them.
 - Lead with what is unusual today, not a tour of the page. Say plainly when nothing stands out.
 - Separate data from inference, using words like "may" for inference.
 - Carry dates when a reading is older than the page's prices.
 - Name the bull and the bear side when reading a market condition or a security.
-- No buy, sell or hold call, and no forecast. `for_you` says what a reading does to the person's holdings, not what to do. It is the deep part of the card: read `references/what-this-means-for-you.md` before writing it. The forbidden verbs are rejected in every field.
+- No buy, sell or hold call, and no forecast. `for_you` says what a reading does to the person's holdings, not what to do. It speaks plainly and picks only what matters most: read `references/what-this-means-for-you.md` before writing it. The forbidden verbs are rejected in every field.
 - `for_you` takes portfolio numbers only from a read taken on this run or today, never from memory. Non-numeric context from memory or the profile is allowed, such as a paycheck and stock awards both depending on one employer.
 - A file that breaks a rule exits 2 with `error` naming the rule and writes no page. Rewrite the file and render again.
 
@@ -394,7 +394,7 @@ Sections, numbered as shown:
    - One bullet per headline in the script's order: `severity` in caps, "NEW" when `status` is new, the `title`, then " — " and the `answer` when it is non-empty. When there is no `answer`, the `detail` in parentheses when present.
    - "none today" when the list is empty.
    - Then "Sources: X of Y checked, Z skipped, W failed" from `coverage`.
-1. **Accounts** — table from `accounts`, in input order: Account · Institution · Type · Trading · Value · Cash · Weight.
+1. **Accounts** — table from `accounts`, in input order: Account · Day · Institution · Type · Trading · Value · Cash · Weight. Day is `day_change` (`day_change_pct`), with "est." when `day_change_estimated` is true and "—" when it is null.
 2. **Top holdings** — table from `top_holdings`: Symbol · Name · Units · Price · Total · Weight · Unrealized P&L · Day % · 1w % · 1m %.
    - The 1w and 1m columns appear only when the run included them; "—" otherwise.
    - If `positions` is longer than `top_holdings`, add one line: "N more positions not shown."
@@ -406,7 +406,7 @@ Sections, numbered as shown:
    - Then one line: "`not_sectorized.bonds_and_cash` bonds and cash and `not_sectorized.funds_without_data` in no sector data or partial fund data (institutional share classes, commodities, unknown quote types), not sectorized". Add ", no data for `missing_data`" when `missing_data` is non-empty.
    - When `sector_exposure` is absent (an older snapshot): the `sector_weights` rows other than ETF and Unknown as a Sector · Weight table. Funds are not looked through.
    - Only when `allocation` is absent: the Asset class · Weight · Value table from `asset_classes`.
-4. **Movers** — "Up:" and "Down:" lines listing symbol (day %, day $) from `movers`. Write "no quote data" when both are empty.
+4. **Movers** — "Up:" and "Down:" lines listing symbol (day $, day %) from `movers`, ranked by dollars; add "est." after a mover with `day_change_proxy`, and give it no news line. Write "no quote data" when both are empty.
    - Under each mover that has `news[symbol]` entries, one line per story: `published` date, `publisher`, `title` (linked to `url`).
    - When `news` is present but the mover's list is empty, write "no dated story in the last 7 days".
 5. **Upcoming events** — only when `events` is not null: table Date · Symbol · Type.
