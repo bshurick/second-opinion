@@ -34,7 +34,7 @@ PAGE_BG = (0xF7, 0xF7, 0xF5)  # --page in the light theme (lib/second_opinion/pa
 
 # name -> (renderer under skills/, its arguments relative to this directory, crop height in CSS px or None)
 PAGES: dict[str, tuple[str, list[str], int | None]] = {
-    "portfolio-brief": ("portfolio-analysis/scripts/render_brief.py", ["--in", "portfolio-brief.json", "--summary", "portfolio-brief-summary.json"], 2290),
+    "portfolio-brief": ("portfolio-analysis/scripts/render_brief.py", ["--in", "portfolio-brief.json", "--summary", "portfolio-brief-summary.json", "--history", "portfolio-brief-history.json"], 2290),
     "risk-analysis": ("risk-analysis/scripts/render.py", ["--in", "risk-analysis.json"], 2260),
     "valuation": ("valuation/scripts/render.py", ["--in", "valuation.json"], 1380),
     "retirement": ("retirement/scripts/render.py", ["--in", "retirement.json"], 1780),

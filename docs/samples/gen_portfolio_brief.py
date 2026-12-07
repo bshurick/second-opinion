@@ -270,3 +270,40 @@ out = {
 dest = ROOT / "docs/samples/portfolio-brief.json"
 dest.write_text(json.dumps(out, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
 print(f"wrote {dest}")
+
+# The performance card's history, in history_report.py's shape. Each account holds today's units all year with
+# no flows, so its time-weighted index is just its value over the first day's. The market lines are invented
+# from the same closes: the S&P 500 follows VTI, the Nasdaq leans on AAPL and MSFT, the Dow on COST and JNJ.
+
+
+def _index(vals: list[float]) -> list[float]:
+    return [round(v / vals[0], 5) for v in vals]
+
+
+def _value(accts) -> list[float]:
+    return [sum(cash for *_, cash, _h in accts) + sum(units * HIST[sym][i] for *_, _c, hold in accts for sym, units, _cost in hold)
+            for i in range(N)]
+
+
+DATES_S = [d.isoformat() for d in DATES]
+series = []
+for acct in [None, *ACCOUNTS]:
+    accts = ACCOUNTS if acct is None else [acct]
+    vals = _value(accts)
+    series.append({"key": "combined" if acct is None else acct[0], "label": "All accounts" if acct is None else acct[1],
+                   "start": DATES_S[0], "estimated": False, "accounts": [a[0] for a in accts],
+                   "points": [[d, ix, round(v, 2)] for d, ix, v in zip(DATES_S, _index(vals), vals)]})
+
+
+def _bench(sym: str, label: str, mix: dict) -> dict:
+    vals = [sum(w * HIST[s][i] / HIST[s][0] for s, w in mix.items()) for i in range(N)]
+    return {"symbol": sym, "label": label, "points": [[d, ix] for d, ix in zip(DATES_S, _index(vals))]}
+
+
+history_out = {"as_of": TODAY_S, "series": series,
+               "benchmarks": [_bench("SPY", "S&P 500", {"VTI": 1.0}), _bench("QQQ", "Nasdaq", {"AAPL": 0.4, "MSFT": 0.4, "VTI": 0.2}),
+                              _bench("DIA", "Dow", {"COST": 0.3, "JNJ": 0.3, "VTI": 0.4})],
+               "excluded": [], "flags": []}
+hdest = ROOT / "docs/samples/portfolio-brief-history.json"
+hdest.write_text(json.dumps(history_out, ensure_ascii=False) + "\n", encoding="utf-8")
+print(f"wrote {hdest}")

@@ -58,6 +58,7 @@ none of them fetches data or reads anything from a user's plugin data directory.
 | Fixture | Source |
 |---|---|
 | `portfolio-brief.json` | `gen_portfolio_brief.py`: real summary math and rebalancing headline; news, events, other headlines and coverage invented |
+| `portfolio-brief-history.json` | `gen_portfolio_brief.py`: each account's value over the year at today's units, with no flows; market lines invented from the same closes |
 | `rebalancing.json` | `gen_rebalancing.py`: real plan math; suggested bands invented |
 | `valuation.json` | `gen_valuation.py`: invented COST-shaped financials through the real valuation functions |
 | `spending-month.json`, `spending-changes.json` | `gen_spending.py`: invented ledger through the real report code |

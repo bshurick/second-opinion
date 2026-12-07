@@ -14,7 +14,7 @@ README = PLUGIN_ROOT / "README.md"
 
 # image name -> (renderer, render.py arguments naming fixtures in docs/samples)
 PAGES = {
-    "portfolio-brief": ("portfolio-analysis/scripts/render_brief.py", ["--in", "portfolio-brief.json", "--summary", "portfolio-brief-summary.json"]),
+    "portfolio-brief": ("portfolio-analysis/scripts/render_brief.py", ["--in", "portfolio-brief.json", "--summary", "portfolio-brief-summary.json", "--history", "portfolio-brief-history.json"]),
     "risk-analysis": ("risk-analysis/scripts/render.py", ["--in", "risk-analysis.json"]),
     "valuation": ("valuation/scripts/render.py", ["--in", "valuation.json"]),
     "retirement": ("retirement/scripts/render.py", ["--in", "retirement.json"]),
