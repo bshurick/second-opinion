@@ -109,22 +109,28 @@ CHART_SCRIPT = r"""
 })();
 """
 
-BODY = """
+BODY = """<style>.mtiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(136px,1fr));gap:8px}.mt{border:1px solid var(--ring);border-radius:6px;padding:7px 10px;font-variant-numeric:tabular-nums}.mt .mn{font-size:12px;color:var(--ink2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.mt .mv{font-size:16px;font-weight:600;margin-top:1px;white-space:nowrap}.mt .md{font-size:11.5px;color:var(--muted);white-space:nowrap}#sectors td:first-child{white-space:normal;min-width:120px}#sectors td:first-child button{text-align:left}#trend-table th,#trend-table td{padding:6px 5px}</style>
 <h1>Market Flows</h1>
 <p class="sub" id="asof">{{DATES}}</p>
 <div id="explain"></div>
 <div class="tiles" id="tiles"></div>
 {{SUMMARY}}
-<section class="card" id="trend-card"><h2>S&amp;P 500 against its weekly averages</h2><p class="sub" id="trend-sub">The weekly close over five years against its <span class="term" data-term="200-week average" tabindex="0">200-week moving average</span>. The shaded zone is where the 200-week gap is neutral: above it is extended, below it depressed. The 100- and 50-week averages are context; the 50-week is a momentum line. The table ranks today's gap to each average against every week since 1950.</p><div id="trend-chart"></div><div class="twrap" id="trend-table"></div><p class="note" id="trend-note"></p></section>
-<section class="card" id="rates-card" hidden><h2>Interest rates</h2><p class="sub" id="rates-sub">The fed funds rate, the 2- and 10-year Treasury yields and the 30-year mortgage rate, in percent, with each rate's change over the range in percentage points.</p><p class="hl-totals" id="rates-summary"></p><div id="rates-chart"></div></section>
-<section class="card" id="idx-card"><h2>Indices, rates and macro</h2><p class="sub">Where the market closed and how far it moved over the day and the week. Stock indexes and prices move in percent; Treasury yields move in basis points (1 bp = 0.01 percentage point).</p><div class="twrap" id="indices"></div><p class="note" id="idx-note"></p></section>
+<section class="card" id="idx-card"><h2>Indices, rates and macro</h2><p class="sub">Where each market closed, then its move over the day · the week. Stock indexes and prices move in percent; Treasury yields move in basis points (1 bp = 0.01 percentage point).</p><div id="indices"></div><p class="note" id="idx-note"></p></section>
+<div class="grid2 pair">
+<section class="card" id="trend-card"><h2>S&amp;P 500 against its weekly averages</h2><p class="sub" id="trend-sub">The weekly close against its <span class="term" data-term="200-week average" tabindex="0">200-week moving average</span>. The shaded zone is where the 200-week gap is neutral: above it is extended, below it depressed. The 100- and 50-week averages are faint context. The table ranks today's gap to each average against every week since 1950.</p><div id="trend-chart"></div><div class="twrap" id="trend-table" style="margin-top:8px"></div><p class="note" id="trend-note"></p></section>
+<section class="card" id="rates-card" hidden><h2>Interest rates</h2><p class="sub" id="rates-sub">Fed funds, the 2- and 10-year Treasury yields and the 30-year mortgage rate, in percent, with each one's change over the range in percentage points.</p><p class="hl-totals" id="rates-summary"></p><div id="rates-chart"></div></section>
+</div>
+<div class="grid2 pair">
+<section class="card" id="sec-card"><h2>Sectors</h2><p class="sub" id="sec-sub">Each sector three ways: the sector ETF's price move, the sector futures positioning percentile per trader class, and the sector ETF's net creations as a share of its assets.</p><div class="twrap" id="sectors"></div></section>
+<section class="card" id="etf-card"><h2>Fund flows</h2><p class="sub" id="etf-sub">Money that went into or out of each sector's exchange-traded fund (ETF), as a share of the fund's size.</p><div id="etf-bars"></div><p class="note" id="etf-note"></p></section>
+</div>
 <section class="card" id="pos-card"><h2 id="pos-h">Positioning</h2><p class="sub" id="pos-sub">Who holds the futures: the net position of each trader class per contract, its change over the week, and where the latest reading sits within the window (0 = most net-short of the window, 100 = most net-long). Click a contract for its history.</p>
   <h3 id="crowd-h">Crowdedness</h3><p class="sub" id="crowd-sub">Percentile of each class's net position within the window. Deep red is the most net-long the class has been over the window, deep blue the most net-short; both are crowded readings.</p><div id="crowd"></div>
   <div class="twrap" id="positioning" style="margin-top:12px"></div><p class="note" id="pos-note"></p></section>
-<section class="card" id="sec-card"><h2>Sectors</h2><p class="sub" id="sec-sub">Each sector three ways: the sector ETF's price move, the sector futures positioning percentile per trader class, and the sector ETF's net creations as a share of its assets.</p><div class="twrap" id="sectors"></div></section>
-<section class="card" id="etf-card"><h2>Fund flows</h2><p class="sub" id="etf-sub">Money that went into or out of each sector's exchange-traded fund (ETF), as a share of the fund's size.</p><div id="etf-bars"></div><p class="note" id="etf-note"></p></section>
+<div class="grid2 pair">
 <section class="card" id="cash-card"><h2>Cash on the sidelines</h2><p class="sub" id="cash-sub">Retail money market fund assets, weekly, over the past year. Rising means cash is leaving risk or being saved; falling means it is being deployed or spent.</p><div id="cash"></div><p class="note" id="cash-note"></p></section>
 <section class="card" id="short-card" hidden><h2>Short volume</h2><p class="sub">The share of each day's volume that was sold short, against the symbol's own average over the window. Compare a symbol with itself, not with others.</p><div class="twrap" id="short"></div></section>
+</div>
 <section data-help="none" id="flags-section"><h2>Flags</h2>""" + page.FLAGS_INTRO + """<ul class="flags" id="flags"></ul><ul class="news" id="notes"></ul></section>
 <p class="note">Positioning is futures only and shows how each trader class is positioned, not who owns the cash equities. Asset managers are structurally net long index futures and leveraged funds structurally net short, so each class is read against its own history, not against zero; a crowded reading has historically been prone to reversal but is not a direction. ETF creations mix investor demand with authorized-participant arbitrage. Nothing here is a forecast or a recommendation. General information at the stated sources and dates, not financial advice.</p>
 <noscript><p class="note">JavaScript is off: the tiles, charts and tables are not drawn. The headline figures: {{HEADLINE}}. The full result is embedded in the page as JSON.</p></noscript>
@@ -151,19 +157,24 @@ SCRIPT = r"""
     root.innerHTML = '';
     const bar = F.el('div', {class: 'controls', role: 'group', 'aria-label': 'Chart range'}), box = F.el('div'), note = F.el('p', {class: 'note', style: 'margin-top:6px'});
     root.append(bar, box, note);
-    const pick = i => { bar.querySelectorAll('button').forEach((b, j) => b.setAttribute('aria-pressed', j === i ? 'true' : 'false')); note.innerHTML = ranges[i][1](box) || ''; note.hidden = !note.innerHTML; };
+    let cur = start, seen = 0;
+    const pick = i => { cur = i; bar.querySelectorAll('button').forEach((b, j) => b.setAttribute('aria-pressed', j === i ? 'true' : 'false')); note.innerHTML = ranges[i][1](box) || ''; note.hidden = !note.innerHTML; seen = box.clientWidth; };
     ranges.forEach(([label], i) => { const b = F.el('button', {class: 'chip', type: 'button'}, F.esc(label)); b.addEventListener('click', () => pick(i)); bar.appendChild(b); });
     pick(start);
+    // a half-row card draws at its own width so labels stay full size; redraw when that width changes
+    const ro = new ResizeObserver(() => { const w = box.clientWidth; if (w && Math.abs(w - seen) > 4) pick(cur); });
+    ro.observe(box);
   };
+  const wOf = el => Math.max(320, el.clientWidth || 960);
   // x labels on the dates that have a close, so a short range never labels a weekend
-  const tickAt = xs => { const k = Math.min(6, xs.length); return Array.from({length: k}, (_, i) => xs[Math.round(i * (xs.length - 1) / Math.max(1, k - 1))]); };
+  const tickAt = (xs, el) => { const k = Math.min(el && el.clientWidth && el.clientWidth < 520 ? 4 : 6, xs.length); return Array.from({length: k}, (_, i) => xs[Math.round(i * (xs.length - 1) / Math.max(1, k - 1))]); };
   // one formatter for ticks and tooltip: it names the nearest date that has a close, not the cursor's date
   const snapFmt = (xs, fmt) => x => fmt(xs.reduce((b, v) => Math.abs(v - x) < Math.abs(b - x) ? v : b, xs[0]));
   const NAME_BTN = 'font:inherit;font-weight:600;color:inherit;background:none;border:0;padding:0;cursor:pointer;text-decoration:underline dotted var(--muted);text-underline-offset:3px';
   const nameBtn = (key, name) => `<button type="button" data-sym="${F.esc(key)}" style="${NAME_BTN}">${F.esc(name)}</button>`;
   // one row's daily closes with range buttons; h = {name, r (the indices.py row), axis (y format)}
   const priceChart = (root, h) => ranged(root, RANGES.map(([label, n]) => [label, el => { const rows = n ? h.r.history.slice(-n) : h.r.history, xs = rows.map(([d]) => Date.parse(d));
-    F.lines(el, {series: [{name: h.name, points: rows.map(([d, c]) => [Date.parse(d), c]), color: F.S[0]}], xIsDate: true, xFmt: snapFmt(xs, n ? dayFmt : fullFmt), xTicks: tickAt(xs), endLabels: false, height: 260, yFmt: h.axis, aria: `${h.name} daily closes, ${label}`});
+    F.lines(el, {series: [{name: h.name, points: rows.map(([d, c]) => [Date.parse(d), c]), color: F.S[0]}], xIsDate: true, xFmt: snapFmt(xs, n ? dayFmt : fullFmt), xTicks: tickAt(xs, el), endLabels: false, height: 260, width: wOf(el), yFmt: h.axis, aria: `${h.name} daily closes, ${label}`});
     return `Daily closes, ${F.esc(fullFmt(Date.parse(rows[0][0])))} to ${F.esc(fullFmt(Date.parse(rows[rows.length - 1][0])))}.`; }]), RANGES.length - 1);
   const hasHist = r => r && Array.isArray(r.history) && r.history.length > 1;
   Object.assign(F.glossary, {
@@ -223,17 +234,17 @@ SCRIPT = r"""
     const pctChg = (r, k) => [p1(r[k]), F.cls(r[k])], bpChg = (r, k) => { const v = bp(r.last, r[k]); return [bpFmt(v), F.cls(v)]; };
     const row = (r, name, val, chg) => { const key = r.symbol || name, [day, dayCls] = chg(r, 'day_change_pct'), [week, weekCls] = chg(r, 'week_change_pct');
       if (hasHist(r)) HIST[key] = {r, name, val, chg, axis: val === n2 && isNum(r.last) && Math.abs(r.last) >= 1000 ? n0 : val};
-      return `<tr><td class="l">${HIST[key] ? nameBtn(key, name) : `<b>${F.esc(name)}</b>`}</td><td>${val(r.last)}</td><td class="${dayCls}">${day}</td><td class="${weekCls}">${week}</td></tr>`; };
+      return `<div class="mt"><div class="mn">${HIST[key] ? nameBtn(key, name) : F.esc(name)}</div><div class="mv">${val(r.last)}</div><div class="md"><span class="${dayCls}">${day.replace(' bp', '')}</span> · <span class="${weekCls}">${week}</span></div></div>`; };
     const groups = [
       ['Stocks and volatility', (I.indices || []).map(r => row(r, r.name, n2, pctChg))],
       ['Treasury yields', (I.rates || []).map(r => row(r, r.name, v => isNum(v) ? v.toFixed(2) + '%' : '—', bpChg))],
       ['Commodities, currency and crypto', MACRO.filter(([k]) => (I.macro || {})[k]).map(([k, name, cur]) => row(I.macro[k], name, cur ? v => money(v, cur) : n2, pctChg))]];
-    setHtml('indices', '<table><thead><tr><th class="l">Name</th><th>Last</th><th>Day</th><th>Week</th></tr></thead>' +
-      groups.filter(([, rs]) => rs.length).map(([label, rs]) => `<tbody><tr><th class="l" colspan="4" style="padding-top:14px;color:var(--ink2)">${F.esc(label)}</th></tr>${rs.join('')}</tbody>`).join('') + '</table>');
+    // one flat grid in group order (stocks, Treasury yields, then commodities, currency and crypto): the names carry the kind
+    setHtml('indices', `<div class="mtiles">${groups.flatMap(([, rs]) => rs).join('')}</div>`);
     const sp = I.spreads || {};
     setHtml('idx-note', `${FA.term('yield spread', 'Spreads')} (pts): 10y−13w ${n2(sp['10y_13w'])} · 5y−13w ${n2(sp['5y_13w'])} · 30y−5y ${n2(sp['30y_5y'])} · 30y−13w ${n2(sp['30y_13w'])}${I.breadth ? ` · ${FA.term('breadth', 'breadth')}: RSP−SPY 3m ${p1(I.breadth.rsp_spy_3m)}` : ''} · as of ${F.esc(I.as_of || '—')}`);
     if (Object.keys(HIST).length) {
-      g('idx-card').querySelector('p.sub').append(' Click a name for its chart of daily closes over the past year.');
+      g('idx-card').querySelector('p.sub').append(' Click an underlined name for its chart of daily closes over the past year.');
       g('indices').addEventListener('click', e => { const b = e.target.closest('button[data-sym]'), h = b && HIST[b.dataset.sym]; if (!h) return; const r = h.r;
         const [day] = h.chg(r, 'day_change_pct'), [week] = h.chg(r, 'week_change_pct'), [year] = h.chg(r, 'change_1y_pct');
         const box = F.modal(`<h3>${F.esc(h.name)}</h3><p class="sub">${r.symbol ? F.esc(r.symbol) + ' · ' : ''}last ${h.val(r.last)} · day ${day} · week ${week}</p><div id="i-chart"></div><dl class="kv"><dt>High over the period</dt><dd>${h.val(r.high_1y)}</dd><dt>Low over the period</dt><dd>${h.val(r.low_1y)}</dd><dt>Change over the period</dt><dd>${year}</dd><dt>Period</dt><dd>${r.history.length} daily closes, ${F.esc(fullFmt(Date.parse(r.history[0][0])))} to ${F.esc(fullFmt(Date.parse(r.history[r.history.length - 1][0])))}</dd></dl>`);
@@ -282,10 +293,10 @@ SCRIPT = r"""
       flow5: f ? f.flow_5d_pct_aum : null, flow20: f ? f.flow_20d_pct_aum : null, obs: f ? f.observations : null, src: s, more: !!s && (hasHist(s) || (s.top_holdings || []).length > 0)}); });
   if (secRows.length) {
     const pctCls = v => isNum(v) ? (v >= 90 || v <= 10 ? 'neg' : '') : '';
-    F.table(g('sectors'), [{key: 'sector', label: 'Sector', left: true, fmt: (v, r) => `${r.more ? nameBtn(r.ticker, v) : `<b>${F.esc(v)}</b>`} <span class="muted">${F.esc(r.ticker)}</span>`}, {key: 'day', label: 'ETF day', fmt: p1, cls: F.cls}, {key: 'week', label: 'ETF week', fmt: p1, cls: F.cls},
-      {key: 'am_pct', label: 'AM pct', fmt: (v, r) => p0(v) + (isNum(r.behind) && r.behind > 0 ? ` <span class="muted">(${r.behind}w)</span>` : ''), cls: pctCls}, {key: 'lev_pct', label: 'LEV pct', fmt: p0, cls: pctCls}, {key: 'sm_pct', label: 'Small pct', fmt: p0, cls: pctCls},
-      {key: 'flow5', label: 'Flow, 5 readings', fmt: (v, r) => isNum(v) ? p1(v) + ' of fund' : (isNum(r.obs) ? `<span class="muted">${r.obs} recorded</span>` : '—'), cls: F.cls}, {key: 'flow20', label: 'Flow, 20 readings', fmt: (v, r) => isNum(v) ? p1(v) + ' of fund' : (isNum(r.obs) ? `<span class="muted">${r.obs} recorded</span>` : '—'), cls: F.cls}], secRows, {sortKey: 'week'});
-    setHtml('sec-sub', `Each sector three ways: the sector ETF's price move, the sector futures ${FA.term('percentile')} per trader class (${FA.term('asset managers', 'AM')}, ${FA.term('leveraged funds', 'LEV')}, ${FA.term('small traders', 'Small')}), and the sector ETF's net ${FA.term('creation', 'creations')} as a share of the fund's size over its last 5 and 20 recorded readings (the Fund flows card gives the dates). A count of readings recorded stands in when a flow cannot be computed yet.${secRows.some(r => r.more) ? ' Click a sector for its fund\'s largest holdings and price chart.' : ''}`);
+    F.table(g('sectors'), [{key: 'sector', label: 'Sector', left: true, fmt: (v, r) => `${r.more ? nameBtn(r.ticker, v) : `<b>${F.esc(v)}</b>`} <span class="muted">${F.esc(r.ticker)}</span>`}, {key: 'day', label: 'Day', fmt: p1, cls: F.cls}, {key: 'week', label: 'Week', fmt: p1, cls: F.cls},
+      {key: 'am_pct', label: 'AM', fmt: (v, r) => p0(v) + (isNum(r.behind) && r.behind > 0 ? ` <span class="muted">(${r.behind}w)</span>` : ''), cls: pctCls}, {key: 'lev_pct', label: 'LEV', fmt: p0, cls: pctCls}, {key: 'sm_pct', label: 'Small', fmt: p0, cls: pctCls},
+      {key: 'flow20', label: 'Flow, 20 rd', fmt: (v, r) => isNum(v) ? p1(v) : (isNum(r.obs) ? `<span class="muted">${r.obs} rd</span>` : '—'), cls: F.cls}], secRows, {sortKey: 'week'});
+    setHtml('sec-sub', `Each sector three ways: the sector ETF's price move, the sector futures ${FA.term('percentile')} per trader class (${FA.term('asset managers', 'AM')}, ${FA.term('leveraged funds', 'LEV')}, ${FA.term('small traders', 'Small')}), and the sector ETF's net ${FA.term('creation', 'creations')} over its last 20 recorded readings (rd) as a share of the fund's size; Fund flows beside it draws the last 5 with their dates. A count of readings recorded stands in when a flow cannot be computed yet.${secRows.some(r => r.more) ? ' Click a sector for its fund\'s largest holdings and price chart.' : ''}`);
     g('sectors').addEventListener('click', e => { const b = e.target.closest('button[data-sym]'), sr = b && secRows.find(x => x.ticker === b.dataset.sym && x.more); if (!sr) return; const s = sr.src, top = s.top_holdings || [];
       const shown = top.reduce((a, t) => a + (isNum(t.weight_pct) ? t.weight_pct : 0), 0), wmax = Math.max(...top.map(t => t.weight_pct || 0), 1);
       const box = F.modal(`<h3>${F.esc(s.name)}</h3><p class="sub">${F.esc(s.symbol)}, the sector's exchange-traded fund · last ${n2(s.last)} · day ${p1(s.day_change_pct)} · week ${p1(s.week_change_pct)}</p>` +
@@ -334,7 +345,7 @@ SCRIPT = r"""
   // cash line
   if (cash) {
     const obs = (cash.observations || []).filter(o => isNum(o.value));
-    if (obs.length > 1) F.lines(g('cash'), {series: [{name: 'Retail money funds', color: F.S[2], area: true, points: obs.map(o => [Date.parse(o.date), o.value])}], xIsDate: true, height: 220, yFmt: v => '$' + n0(v) + 'B', aria: 'Retail money market fund assets'});
+    if (obs.length > 1) F.lines(g('cash'), {series: [{name: 'Retail money funds', color: F.S[2], area: true, points: obs.map(o => [Date.parse(o.date), o.value])}], xIsDate: true, height: 220, width: wOf(g('cash')), endLabels: false, yFmt: v => '$' + n0(v) + 'B', aria: 'Retail money market fund assets'});
     else g('cash').innerHTML = `<p class="muted">Latest ${F.esc(cash.date || '—')}: $${n0(cash.latest)}B.</p>`;
     setHtml('cash-note', `${F.esc(cash.name || cash.series)} (${F.esc(cash.unit || '')}): $${n0(cash.latest)}B on ${F.esc(cash.date || '—')} · 1 week ${sgn0(cash.change_1w)}B · 4 weeks ${sgn0(cash.change_4w)}B · 13 weeks ${sgn0(cash.change_13w)}B · 52 weeks ${sgn0(cash.change_52w)}B (${p1(cash.change_52w_pct)}). Weekly data published monthly by the Fed's H.6 release, so the latest week can be six weeks old. Source FRED series ${F.esc(cash.series)}.`);
   } else hide('cash-card');
@@ -364,7 +375,7 @@ SCRIPT = r"""
       const avg = n => ({...AVG[n], points: pts(`wma_${n}`)});
       const close = {name: 'S&P 500', points: pts('close'), color: fit ? 'var(--ink)' : 'var(--ink2)', width: fit ? 2.5 : 1.75, endLabel: false};
       F.lines(box, {series: [...shown.filter(n => n !== 200).map(avg), close, ...shown.filter(n => n === 200).map(avg)],
-        bands, xIsDate: true, xFmt: daily ? snapFmt(xs, fit ? dayFmt : fullFmt) : undefined, xTicks: daily ? tickAt(xs) : undefined, height: 320, yFmt: v => F.num(v, 0), aria: `S&P 500 ${daily ? 'daily' : 'weekly'} close over ${label} with its 50-, 100- and 200-week moving averages`});
+        bands, xIsDate: true, xFmt: daily ? snapFmt(xs, fit ? dayFmt : fullFmt) : undefined, xTicks: daily ? tickAt(xs, box) : undefined, height: 260, width: wOf(box), yFmt: v => F.num(v, 0), aria: `S&P 500 ${daily ? 'daily' : 'weekly'} close over ${label} with its 50-, 100- and 200-week moving averages`});
       const last = rows[rows.length - 1];
       return (daily ? `Daily closes, ${F.esc(fullFmt(Date.parse(rows[0].date)))} to ${F.esc(fullFmt(Date.parse(last.date)))}. Each day's averages count that day's close as its week's close.` : '') +
         (off.length ? ` Off this scale: ${off.map(n => `${n}-week average ${n0(last[`wma_${n}`])}`).join(' · ')}.` : ''); };
@@ -374,13 +385,15 @@ SCRIPT = r"""
     const YEARS = [[5, 260], [10, 520], [20, 1040]].filter(([, n], i, a) => !i || T.series.length > a[i - 1][1]);
     const trendRanges = [...(DAILY ? RANGES.map(([label, n]) => [label, box => drawTrend(box, n ? DAILY.slice(-n) : DAILY, {fit: !!n, daily: true, label})]) : []),
       ...YEARS.map(([y, n]) => [`${y} years`, box => drawTrend(box, T.series.slice(-n), {label: `${y} years`})])];
-    if (trendRanges.length > 1) ranged(g('trend-chart'), trendRanges, trendRanges.length - YEARS.length);
-    else drawTrend(g('trend-chart'), T.series, {label: '5 years'});
+    // opens on a year of daily closes; without them, on five years of weeks
+    if (trendRanges.length > 1) ranged(g('trend-chart'), trendRanges, DAILY ? RANGES.length - 1 : 0);
+    else { drawTrend(g('trend-chart'), T.series, {label: '5 years'}); let tw = g('trend-chart').clientWidth;
+      const trendRO = new ResizeObserver(() => { const w = g('trend-chart').clientWidth; if (w && Math.abs(w - tw) > 4) { tw = w; drawTrend(g('trend-chart'), T.series, {label: '5 years'}); } }); trendRO.observe(g('trend-chart')); }
     const sg = v => isNum(v) ? (v >= 0 ? '+' : '') + v.toFixed(1) + '%' : '—';
     const rows = WIN.map(([n]) => [n, T[`wma_${n}`]]).filter(([, w]) => w);
-    setHtml('trend-table', '<table><thead><tr><th class="l">Average</th><th class="l">Level</th><th>Average value</th><th>Gap</th><th>' + FA.term('percentile', 'Percentile') + ' since ' + F.esc(String(T.history_from || '').slice(0, 4)) + '</th><th>Typical gap</th><th>' + FA.term('time below', 'Time below average') + '</th></tr></thead><tbody>' +
-      rows.map(([n, w]) => `<tr><td class="l">${n === 200 ? FA.term('200-week average', '200-week') : n + '-week'}</td><td class="l"><b>${F.esc(w.level)}</b></td><td>${n0(w.average)}</td><td class="${F.cls(w.gap_pct)}">${sg(w.gap_pct)}</td><td>${p0(w.percentile)}</td><td>${sg(w.median_gap_pct)}</td><td>${isNum(w.share_below_pct) ? w.share_below_pct + '% of weeks' : '—'}</td></tr>`).join('') + '</tbody></table>');
-    setHtml('trend-note', `Closes as of ${F.esc(T.as_of || '—')}; the week in progress counts at its latest close.${DAILY ? ` The range buttons switch between weekly closes over ${YEARS.map(([y]) => y).join(', ').replace(/, (\d+)$/, ' or $1')} years and daily closes over the latest week, month, quarter or year.` : ''} Levels: extended at or above the 80th percentile of the gap's own history, depressed at or below the 20th, neutral between. The gap measures distance from trend, not value, and since 1950 it has said little about the returns that followed.`);
+    setHtml('trend-table', '<table><thead><tr><th class="l">Average</th><th class="l">Level</th><th>Value</th><th>Gap</th><th>' + FA.term('percentile', 'Pctl') + '</th><th>Typical</th><th>' + FA.term('time below', 'Below') + '</th></tr></thead><tbody>' +
+      rows.map(([n, w]) => `<tr><td class="l">${n === 200 ? FA.term('200-week average', '200-week') : n + '-week'}</td><td class="l"><b>${F.esc(w.level)}</b></td><td>${n0(w.average)}</td><td class="${F.cls(w.gap_pct)}">${sg(w.gap_pct)}</td><td>${p0(w.percentile)}</td><td>${sg(w.median_gap_pct)}</td><td>${isNum(w.share_below_pct) ? w.share_below_pct + '%' : '—'}</td></tr>`).join('') + '</tbody></table>');
+    setHtml('trend-note', `Closes as of ${F.esc(T.as_of || '—')}; the week in progress counts at its latest close. Pctl ranks the gap against every week since ${F.esc(String(T.history_from || '').slice(0, 4))}: extended at or above the 80th, depressed at or below the 20th. Below is the share of weeks the index closed under the average. A distance from trend, not a valuation.`);
   } else hide('trend-card');
   // interest rates beside the trend: FRED levels, every observation in the latest year and weekly before it
   const IR = I && I.interest_rates;
@@ -399,12 +412,12 @@ SCRIPT = r"""
       setHtml('rates-summary', lines.map(l => { const a = l.points[0][1], b = l.points[l.points.length - 1][1];
         return `${F.esc(l.name)} <b>${b.toFixed(2)}%</b> <span class="muted">(${sgn(b - a)} pts)</span>`; }).join(' · '));
       const xs = [...new Set(lines.flatMap(l => l.points.map(p => p[0])))].sort((a, b) => a - b);
-      F.lines(box, {series: lines, xIsDate: true, xFmt: short ? snapFmt(xs, dayFmt) : undefined, xTicks: short ? tickAt(xs) : undefined, yFmt: v => v.toFixed(2) + '%', height: 260, aria: `Fed funds, Treasury and mortgage rates over ${label}`});
+      F.lines(box, {series: lines, xIsDate: true, xFmt: short ? snapFmt(xs, dayFmt) : undefined, xTicks: short ? tickAt(xs, box) : undefined, yFmt: v => v.toFixed(2) + '%', height: 380, width: wOf(box), aria: `Fed funds, Treasury and mortgage rates over ${label}`});
       return `${F.esc(fullFmt(Date.parse(from)))} to ${F.esc(fullFmt(end))}.`; };
     const RR = [['1 week', 7, 1], ['1 month', 31, 1], ['3 months', 92, 1], ['1 year', 366, 0], ['5 years', 1827, 0], ['10 years', 3653, 0], ['20 years', 7305, 0]];
     const first = irs.map(r => r.points[0][0]).sort()[0];
     const avail = RR.filter(([, d], i) => i < 4 || back(RR[i - 1][1]) >= first);
-    ranged(g('rates-chart'), avail.map(([label, d, short]) => [label, box => drawRates(box, back(d), label, !!short)]), Math.max(0, avail.findIndex(([l]) => l === '5 years')));
+    ranged(g('rates-chart'), avail.map(([label, d, short]) => [label, box => drawRates(box, back(d), label, !!short)]), Math.max(0, avail.findIndex(([l]) => l === '1 year')));
     const miss = (IR.unavailable || []).map(u => `${F.esc(u.label)} (${F.esc(u.series)})`);
     if (miss.length) g('rates-card').insertAdjacentHTML('beforeend', `<p class="note">FRED did not serve ${miss.join(', ')}; ${miss.length === 1 ? 'it is' : 'they are'} left off the chart.</p>`);
   }

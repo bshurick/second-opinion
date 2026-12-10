@@ -67,13 +67,15 @@ It answers "who is moving money where" from public reporting regimes, not from p
 One self-contained HTML page for the Artifact tool, light and dark themes, no external scripts. It holds:
 
 - Five stat tiles: the S&P 500 with its 200-week level, the VIX and its one-year percentile, the 10-year yield and 10y−13w spread, breadth, and S&P futures positioning as each trader class's percentile (asset managers, leveraged funds, small traders).
+- Right after the headline analysis, a compact grid of small tiles for the indices, rates and macro rows (stocks and volatility, Treasury yields, then commodities, currency and crypto), each with its last value and its day · week move, yields in basis points. With `--history` data, clicking a name opens its chart of daily closes with the range buttons below.
 - A line chart of the S&P 500's weekly close over five years against its 200-week average, with the 200-week neutral zone shaded and the 100- and 50-week averages drawn faint as context, and a table of each gap's level, percentile and typical gap.
-- Range buttons on that chart, with `--history` data: daily closes over the latest week, month, three months or year, and weekly closes over 5, 10 or 20 years. The three shorter ranges scale to the close and name any average that falls off the scale.
-- An interest rates chart right after it, with `--history` data: fed funds, 2- and 10-year Treasury and 30-year mortgage, each with its level and change in points over the range, and range buttons from a week to 20 years.
-- An indices, rates and macro table grouped by kind: stocks and volatility, Treasury yields (moves in basis points), and commodities, currency and crypto, each value with its unit. With `--history` data, clicking a name opens its chart of daily closes with the same range buttons.
-- A crowdedness heatmap of every contract's percentile per trader class, with a sortable contracts table. Clicking a contract opens its weekly history chart and class table.
-- A sectors table joining sector ETF moves, sector futures positioning and sector ETF flows. Clicking a sector opens its fund's ten largest holdings (`--holdings`) and its price chart (`--history`).
-- The fund flow bars, money in to the right of a centre line and money out to the left, with the dates the window covers, the money-fund line, and the short-volume table when present.
+- Range buttons on that chart, with `--history` data: daily closes over the latest week, month, three months or year, and weekly closes over 5, 10 or 20 years. The three shorter ranges scale to the close and name any average that falls off the scale. With this data the chart opens on the latest year.
+- An interest rates chart beside it, with `--history` data: fed funds, 2- and 10-year Treasury and 30-year mortgage, each with its level and change in points over the range, and range buttons from a week to 20 years. It opens on the latest year.
+- A sectors table joining sector ETF moves, sector futures positioning and the 20-reading sector ETF flow, beside the fund flow bars. Clicking a sector opens its fund's ten largest holdings (`--holdings`) and its price chart (`--history`).
+- The fund flow bars, money in to the right of a centre line and money out to the left, with the dates the window covers.
+- After them, a crowdedness heatmap of every contract's percentile per trader class, with a sortable contracts table. Clicking a contract opens its weekly history chart and class table.
+- Then the money-fund line, with the short-volume table beside it when present.
+- Paired cards share a row on a wide screen and stack on a phone. When one of a pair is hidden, the other takes the whole row.
 - Flags and the notes.
 - With `--summary`, a headline analysis card under the tiles, with an optional chart beside its text. The model writes its text and picks the chart, and the script holds it to the limits.
 

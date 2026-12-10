@@ -173,6 +173,8 @@ h2{font-size:15px;font-weight:600;margin:0 0 8px}
 .tile .d{font-size:12px;color:var(--ink2)}
 .pos{color:var(--up)}.neg{color:var(--down)}
 .grid2{display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:16px;margin-bottom:24px}
+/* a pair of cards shares a row; when one is hidden, the other takes the whole row */
+.pair>section{margin-bottom:0}.pair>[hidden]+.card:last-child,.pair>.card:first-child:has(+[hidden]:last-child){grid-column:1/-1}
 .card{background:var(--surface);border:1px solid var(--ring);border-radius:6px;padding:14px 16px;position:relative}
 section{margin-bottom:24px}
 .controls{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:10px}

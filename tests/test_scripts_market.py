@@ -372,13 +372,13 @@ def test_market_page_without_a_trend_still_renders(tmp_path, capsys) -> None:
     assert rc == 0 and "200-week average +" not in (tmp_path / "p.html").read_text()
 
 
-def test_market_page_puts_the_trend_chart_between_the_tiles_and_the_indices(tmp_path, capsys) -> None:
+def test_market_page_puts_the_indices_between_the_tiles_and_the_trend_chart(tmp_path, capsys) -> None:
     import json
 
     (tmp_path / "indices.json").write_text(json.dumps(INDICES))
     rc, _ = run_json(load_script("market-analysis/scripts/render.py"), ["--indices", str(tmp_path / "indices.json"), "--out", str(tmp_path / "p.html")], capsys)
     html = (tmp_path / "p.html").read_text()
-    assert rc == 0 and html.index('id="tiles"') < html.index('id="trend-card"') < html.index('id="idx-card"')
+    assert rc == 0 and html.index('id="tiles"') < html.index('id="idx-card"') < html.index('id="trend-card"')
     assert "-week average`" not in html  # the trend no longer adds tiles
 
 
@@ -479,11 +479,25 @@ def _rates_indices() -> dict:
                                           "unavailable": [{"series": "DGS2", "label": "2-yr Treasury", "error": "down"}]}}
 
 
-def test_market_page_puts_the_rates_card_after_the_trend(tmp_path, capsys) -> None:
+def test_market_page_puts_the_rates_card_beside_the_trend(tmp_path, capsys) -> None:
     (tmp_path / "indices.json").write_text(json.dumps(_rates_indices()))
     rc, _ = run_json(load_script("market-analysis/scripts/render.py"), ["--indices", str(tmp_path / "indices.json"), "--out", str(tmp_path / "p.html")], capsys)
     html = (tmp_path / "p.html").read_text()
-    assert rc == 0 and html.index('id="trend-card"') < html.index('id="rates-card"') < html.index('id="idx-card"')
+    assert rc == 0 and html.index('id="idx-card"') < html.index('id="trend-card"') < html.index('id="rates-card"')
+
+
+def test_market_page_pairs_its_cards(tmp_path, capsys) -> None:
+    """Trend beside rates, Sectors beside Fund flows, Cash beside Short volume: each pair shares one row."""
+    import re
+
+    (tmp_path / "indices.json").write_text(json.dumps(INDICES))
+    (tmp_path / "flows.json").write_text(json.dumps(FLOWS))
+    rc, _ = run_json(load_script("market-analysis/scripts/render.py"), ["--indices", str(tmp_path / "indices.json"), "--in", str(tmp_path / "flows.json"), "--out", str(tmp_path / "p.html")], capsys)
+    html = (tmp_path / "p.html").read_text()
+    pairs = [re.findall(r'<section class="card" id="([a-z-]+)"', blk) for blk in re.findall(r'<div class="grid2 pair">(.*?)</div>\n(?=<|$)', html, re.S)]
+    assert rc == 0 and pairs == [["trend-card", "rates-card"], ["sec-card", "etf-card"], ["cash-card", "short-card"]]
+    assert "Flow, 5 readings" not in html  # drawn beside the sectors in Fund flows, not repeated in the table
+    assert html.index('id="trend-card"') < html.index('id="sec-card"') < html.index('id="pos-card"') < html.index('id="cash-card"')  # positioning after sectors and flows
 
 
 _RATES_PROBE = """<script>window.addEventListener('load', () => setTimeout(() => {

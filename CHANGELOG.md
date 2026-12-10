@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.18.6
+
+- market page: Indices, rates and macro moves up to sit right after the headline analysis, as a grid of small tiles (last value, then the day · week move) in place of the table, two rows on a desktop.
+- market page: the S&P 500 trend chart and the interest rates chart share a row, Sectors sits beside Fund flows, and the money-fund line beside Short volume; when one card of a pair is hidden, the other takes the whole row. Charts draw at their card's width and redraw when it changes.
+- market page: Positioning moves below Sectors and Fund flows.
+- market page: the S&P 500 trend chart and the interest rates chart open on the last year.
+- market page: the sectors table keeps the 20-reading ETF flow and leaves the 5-reading one to the Fund flows bars beside it; the trend table uses short headers, and its note explains them.
+- shared page toolkit: the pair rule (`.grid2.pair`) moves from the brief page into the shared stylesheet.
+- README: the Market Flows screenshot shows the new layout.
+
 ## 1.18.5
 
 - brief page: Performance vs. the market sits beside Headlines in the first screen, and Accounts beside Upcoming events, so no card leaves half a row empty; when one card of a pair is hidden, the other takes the whole row. Headlines shows seven rows beside the chart.

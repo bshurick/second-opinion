@@ -129,7 +129,7 @@ CHART_SCRIPT = r"""
 })();
 """
 
-PERF_CARD = """<style>#perf-ranges .chip:disabled{opacity:.4;cursor:not-allowed;border-style:dashed}.pair>[hidden]+.card:last-child,.pair>.card:first-child:has(+[hidden]:last-child){grid-column:1/-1}.pair #events td:last-child{white-space:normal}</style>
+PERF_CARD = """<style>#perf-ranges .chip:disabled{opacity:.4;cursor:not-allowed;border-style:dashed}.pair #events td:last-child{white-space:normal}</style>
 <section class="card" id="perf-card"><h2>Performance vs. the market</h2>
   <p class="sub" id="perf-sub"></p>
   <div class="controls" id="perf-controls">
