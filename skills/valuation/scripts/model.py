@@ -19,6 +19,9 @@ Input::
      "history": {"Core": {"max_margin": 0.18}},     # optional; feeds MARGIN_ABOVE_HISTORY
      "segments": [<segment>, ...],
      "scenarios": [<scenario>, ...],                # optional; default one scenario "Base"
+     "central": "Base",             # optional; the central scenario's name, default the first. It
+                                    # may not be the stress test or a reference, and it comes first
+                                    # in the output so every reader's "the first scenario" is it.
      "sensitivity": {"scenario": "Base",
                      "a": {"segment": "Core", "field": "margin_shift", "values": [...]},
                      "b": {"segment": "Core", "field": "discount_premium", "values": [...]}}}
@@ -42,13 +45,15 @@ for residual income), plus ``discount_premium``. ``value_ex_premiums`` reruns wi
 
 Scenario: {"name", "summary", "must_be_true": [...], "overrides": {"<segment>": {field: value}},
 "payout"?, "annual_dilution"?, "claims"?, "exit_multiple"? {"metric": "ebit"|"ebitda"|"revenue"|
-"fcfe", "multiple"}, "stress"? true}. Overrides replace the named fields only; "fails": null removes a
-failure. ``stress`` marks the one compound stress test (several risks landing at once): it is valued
-like any scenario and echoed as ``"stress": true``, and the deep picker's gate reports it without
-judging it. At most one scenario is a stress test, and never the first (central) one. ``reference``
-marks a scenario shown for comparison only, such as the one the price implies: it is valued and
-echoed as ``"reference": true``, and the gate, the best-case check and the re-checks leave it out.
-Never the first scenario, and never also the stress test.
+"fcfe", "multiple"}, "stress"? true, "reference"? true, "risk_ids"? [...]}. Overrides replace the
+named fields only; "fails": null removes a failure. ``risk_ids`` names the risks a scenario's story
+puts in play: the compound stress test (several risks landing at once) needs at least two distinct
+ones, and any other scenario names at most one, because more is the compound case. ``stress`` marks
+that compound test: it is valued like any scenario, echoed as ``"stress": true``, and the deep
+picker's gate reports it without judging it. At most one scenario is a stress test, and never the
+first (central) one. ``reference`` marks a scenario shown for comparison only, such as the one the
+price implies: it is valued and echoed as ``"reference": true``, and the gate, the best-case check
+and the re-checks leave it out. Never the first scenario, and never also the stress test.
 
 Path to the horizon, per scenario, t = 1..horizon: FCFE_t = sum FCFF_t + residual-income dividends
 - cost_of_debt * (1 - tax) * net_debt_t-1; distributions_t = payout * max(FCFE_t, 0); net_debt_t =
@@ -58,12 +63,15 @@ value at year H (its flows after H and its tail, at its own rate) less net debt_
 claims, per share_H. Exit ``multiple`` applies ``exit_multiple`` to year-H company totals (EBIT
 nets out cost segments grossed up for tax; EBITDA adds da_pct_revenue * revenue).
 
-Output: {"symbol", "price", "horizon", "scenarios": [{"name", "summary", "must_be_true", "stress", "reference",
-"enterprise_value", "equity_value", "value_per_share", "value_ex_premiums", "upside",
+Output: {"symbol", "price", "horizon", "central", "scenarios": [{"name", "summary", "must_be_true", "stress", "reference",
+"risk_ids", "enterprise_value", "equity_value", "value_per_share", "value_ex_premiums", "upside",
 "segments": [{"name", "kind", "value", "pv_terminal", "terminal_share", "discount_rate", "premium",
 "premium_reason", "years": [...]}], "bridge", "path": [{"t", "fcfe", "distributions_per_share",
-"net_debt", "shares"}], "exit": {"dcf_roll", "multiple"}}], "sensitivity", "returns_input",
-"flags": [{"code", "message"}]}. Sensitivity fields: growth_shift, margin_shift (added to every
+"net_debt", "shares"}], "exit": {"dcf_roll", "multiple"}}], "sensitivity", "input_digest",
+"returns_input", "flags": [{"code", "message"}]}. ``input_digest`` is a sha256 of the input's
+params without their ``_``-prefixed notes (``digest``), carried into ``returns_input.model_digest``
+and echoed by returns.py and deep_run.py, so an edited ``model.json`` no longer matches its
+outputs. Sensitivity fields: growth_shift, margin_shift (added to every
 year), roe_shift (residual income, added to every year), discount_premium, terminal_growth,
 terminal_multiple, sales_to_capital (set), and discount_shift with segment "*" (added to every
 segment's discount rate); a cell whose inputs are invalid is null. ``implied`` is what the price
@@ -81,6 +89,7 @@ it fires in.
 from __future__ import annotations
 
 import copy
+import hashlib
 import json
 import math
 import sys
@@ -92,6 +101,14 @@ SENS_FIELDS = ("growth_shift", "margin_shift", "roe_shift", "discount_premium", 
 MARGIN_TOLERANCE = 1e-6  # a margin equal to its historical best, give or take float rounding, is not above it
 EXIT_METRICS = ("ebit", "ebitda", "revenue", "fcfe")
 TERMINAL_HEAVY = 0.75
+
+
+def digest(params: dict) -> str:
+    """A fingerprint of a model input: the params without their ``_``-prefixed notes, in one
+    canonical form. An edited ``model.json`` no longer matches the outputs made from it."""
+    clean = {k: v for k, v in params.items() if not str(k).startswith("_")}
+    blob = json.dumps(clean, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+    return "sha256:" + hashlib.sha256(blob.encode("utf-8")).hexdigest()
 
 
 def _num(v: object, field: str) -> float:
@@ -401,7 +418,7 @@ def _pre_premium_rate(ax: dict, segs: list[dict], base_rate: float) -> float | N
 
 def _implied(resolved: tuple[list[dict], dict], sname: str, price: float | None, ctx: dict, shares: float, years: int) -> dict:
     """What the price implies: the one shift to every operating margin (and every residual-income ROE)
-    that makes the first scenario's value per share equal the price. Null when no shift within
+    that makes the central scenario's value per share equal the price. Null when no shift within
     +/-50 points does, or when there is no price."""
     segs, claims = resolved
     field = "margin_shift" if any(s["kind"] == "operating" for s in segs) else "roe_shift"
@@ -484,20 +501,38 @@ def run_model(params: dict) -> dict:
     sc_names = [s.get("name") for s in scenarios if isinstance(s, dict)]
     if len(sc_names) != len(scenarios) or not all(sc_names) or len(set(sc_names)) != len(sc_names):
         raise ValueError("scenarios need unique names")
+    central_name = params.get("central")
+    if central_name is None:
+        central_name = sc_names[0]
+    elif not isinstance(central_name, str) or central_name not in sc_names:
+        raise ValueError(f"central must name a scenario; {central_name!r} is not one")
+    central_sc = scenarios[sc_names.index(central_name)]
     stress = [s.get("name") for s in scenarios if s.get("stress")]
     if any(not isinstance(s.get("stress", False), bool) for s in scenarios):
         raise ValueError("a scenario's stress must be true or false")
     if len(stress) > 1:
         raise ValueError(f"at most one scenario can be a stress test; {', '.join(stress)} are marked stress")
-    if scenarios[0].get("stress"):
-        raise ValueError("the first scenario is the central case and cannot be the stress test")
+    if central_sc.get("stress"):
+        raise ValueError(f"the declared central scenario is the central case and cannot be the stress test; {central_name!r} is both")
     if any(not isinstance(s.get("reference", False), bool) for s in scenarios):
         raise ValueError("a scenario's reference must be true or false")
-    if scenarios[0].get("reference"):
-        raise ValueError("the first scenario is the central case and cannot be a reference scenario")
+    if central_sc.get("reference"):
+        raise ValueError(f"the declared central scenario is the central case and cannot be a reference scenario; {central_name!r} is both")
     both = [s.get("name") for s in scenarios if s.get("stress") and s.get("reference")]
     if both:
         raise ValueError(f"a scenario cannot be both the stress test and a reference scenario: {', '.join(both)}")
+    for s in scenarios:
+        raw_risks = s.get("risk_ids")
+        if raw_risks is not None and (not isinstance(raw_risks, list)
+                                      or not all(isinstance(x, str) and x.strip() for x in raw_risks)
+                                      or len({x.strip() for x in raw_risks}) != len(raw_risks)):
+            raise ValueError(f"{s['name']}: risk_ids must be a list of distinct non-empty strings")
+        count = len({x.strip() for x in (raw_risks or [])})
+        if s.get("stress") and count < 2:
+            # the compound test earns its exemption from the gate by naming the risks that land together
+            raise ValueError(f"the stress test needs risk_ids naming at least two distinct risks; {s['name']!r} names {count}")
+        if count > 1 and not s.get("stress"):
+            raise ValueError(f"{s['name']!r} names {count} risks, so it is the compound case; mark it stress or leave one risk")
     ctx = {"years": years, "horizon": horizon, "base_rate": base_rate, "tax": tax}
     history = params.get("history") or {}
     flags: list[dict] = []
@@ -552,6 +587,7 @@ def run_model(params: dict) -> dict:
         results.append({
             "name": sc["name"], "summary": sc.get("summary") or "", "must_be_true": list(sc.get("must_be_true") or []),
             "stress": bool(sc.get("stress")), "reference": bool(sc.get("reference")),
+            "risk_ids": [x.strip() for x in (sc.get("risk_ids") or [])],
             "enterprise_value": round(ev, 2), "equity_value": round(equity, 2), "value_per_share": round(vps, 2),
             "value_ex_premiums": round(vps_ex, 2),
             "upside": round(vps / price - 1, 4) if price else None,
@@ -601,12 +637,18 @@ def run_model(params: dict) -> dict:
                 "base": {k: _sens_base(spec[k], s_segs, years) for k in ("a", "b")},
                 "discount_rate": {k: _pre_premium_rate(spec[k], s_segs, base_rate) for k in ("a", "b")}}
 
+    # The central scenario comes first in the output, so every reader's "the first scenario" is the
+    # one the model declares (and every model written before the declaration keeps its order).
+    results = [r for r in results if r["name"] == central_name] + [r for r in results if r["name"] != central_name]
     implied = _implied(resolved[results[0]["name"]], results[0]["name"], price, ctx, shares, years)
 
     return {
-        "symbol": params.get("symbol"), "price": price, "horizon": horizon, "scenarios": results, "sensitivity": sens,
+        "symbol": params.get("symbol"), "price": price, "horizon": horizon, "central": central_name,
+        "scenarios": results, "sensitivity": sens,
         "implied": implied,
+        "input_digest": digest(params),
         "returns_input": {"mode": "paths", "price": price, "horizon": horizon, "hurdle": hurdle,
+                          "model_digest": digest(params),
                           "scenarios": [{"name": r["name"], "distributions_per_share": [p["distributions_per_share"] for p in r["path"]],
                                          "exit_value_per_share": r["exit"]["dcf_roll"], "exit_multiple_value": r["exit"]["multiple"]} for r in results]},
         "flags": flags,

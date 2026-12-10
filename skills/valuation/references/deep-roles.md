@@ -70,9 +70,12 @@ Each section is the brief for one research subagent in a deep valuation. The orc
 ### Web searches
 
 - **Web searches are a shared, limited allowance.** The whole session has one pool of web searches (about 200), and every subagent draws on it.
+- **Start at zero.** Your cap is a ceiling, not an allowance to spend. Work from the pack first: the filings, the releases, the analyst consensus in `sentiment.json`, the canonical industry artifact, and the primary sources below. Most roles finish with no search at all.
+- Spend a search only on an unresolved external belief that can change the model or the value. For each one, write down in your findings the belief it addresses, why the local evidence is insufficient, the query, and whether the result changed the ledger or the model. A search that changed neither is one to report, not repeat.
+- A direct fetch of a primary source (EIA, Census, BLS, FRED, a regulatory docket, a company investor-relations page) does not spend a search, but it is still measured: list it beside your searches.
 - Your prompt gives your cap. Treat it as a hard limit and keep a count.
 
-  | Role | Cap |
+  | Role | Cap (a ceiling) |
   |---|---|
   | Forensic accountant | 1 |
   | Management claims | 3 |
@@ -81,7 +84,8 @@ Each section is the brief for one research subagent in a deep valuation. The orc
   | Thread deep-dive | 2 |
   | Red team | 2 |
 
-- Never spend a search on what the pack holds: the company's own results and guidance (`releases/`), analyst targets and consensus (`sentiment.json`), or the text of its filings.
+- Never spend a search on what the pack holds: the company's own results and guidance (`releases/`), analyst targets and consensus (`sentiment.json`), the text of its filings, or the run's canonical industry artifact.
+- Forensic accountant, segment economics, management claims and red team start from local releases and filings and need a search only for a document the pack does not hold; a difficult case may escalate, and says why it did.
 - Fetch primary sources directly before searching: government data (EIA, Census, BLS, FRED), trade-body releases and company investor-relations pages by URL. A direct fetch does not spend a search.
 - Save searches for what needs them: news, earnings-call coverage and competitor coverage.
 - At the cap, stop searching, and say which claims you could not check.

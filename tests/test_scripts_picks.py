@@ -656,10 +656,14 @@ def _watch(env) -> list[dict]:
 
 
 def test_worst_case_leaves_out_stress_and_reference_scenarios() -> None:
-    scen = [{"value_per_share": 30.0}, {"value_per_share": 22.0}, {"value_per_share": 9.0, "stress": True},
-            {"value_per_share": 5.0, "reference": True}, {"value_per_share": None}]
+    # A stress value below the worst and a reference value above the best: neither is a gate scenario.
+    scen = [{"name": "Base", "value_per_share": 30.0}, {"name": "Bear", "value_per_share": 22.0},
+            {"name": "Storm", "value_per_share": 9.0, "stress": True},
+            {"name": "Implied", "value_per_share": 99.0, "reference": True},
+            {"name": "No value", "value_per_share": None}]
     assert PICKS.worst_case({"model": {"scenarios": scen}}) == (22.0, 30.0)
-    assert PICKS.worst_case({"model": {"scenarios": [{"value_per_share": 12.0, "stress": True}]}}) == (12.0, 12.0)
+    assert PICKS.worst_case({"model": {"scenarios": [{"name": "Storm", "value_per_share": 12.0, "stress": True}]}}) == (12.0, 12.0)
+    assert PICKS.worst_case({"model": {"scenarios": [{"name": "Base", "value_per_share": None}]}}) is None
     assert PICKS.worst_case({"fair_values": {"bear": 1}}) is None
 
 

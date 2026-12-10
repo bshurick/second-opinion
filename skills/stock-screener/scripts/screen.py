@@ -57,7 +57,7 @@ sys.path.insert(0, str(_HERE.parents[2] / "lib"))
 sys.path.insert(0, str(_HERE))
 
 import screen_math  # noqa: E402
-from second_opinion import edgar, output  # noqa: E402
+from second_opinion import edgar, output, snapshot  # noqa: E402
 from second_opinion.errors import InvalidInput  # noqa: E402
 
 # Revenue is tagged under several concepts; each company's series starts from the one that
@@ -164,14 +164,19 @@ Frame = Callable[..., list]
 
 
 def quarter_periods(today: dt.date) -> list[tuple[str, str]]:
-    """The two most recent quarters likely reported by ``today`` (45-day filing lag), newest
-    first, each paired with the same quarter a year earlier."""
+    """The three most recent quarters likely reported by ``today`` (45-day filing lag), newest
+    first, each paired with the same quarter a year earlier.
+
+    These are candidate period names only: which quarter a company's figures actually came from
+    is decided by its filing dates (``_Frames`` with ``as_of``), and three candidates mean a
+    late filer falls back to the quarter that was on file rather than to none.
+    """
     lagged = today - dt.timedelta(days=45)
     y, q = lagged.year, (lagged.month - 1) // 3  # the quarter before the lagged date's own
     if q == 0:
         y, q = y - 1, 4
     out = []
-    for _ in range(2):
+    for _ in range(3):
         out.append((f"CY{y}Q{q}", f"CY{y - 1}Q{q}"))
         q -= 1
         if q == 0:
@@ -183,14 +188,50 @@ def _by_cik(rows: list) -> dict[int, float]:
     return {r["cik"]: r["val"] for r in rows if isinstance(r, dict) and isinstance(r.get("val"), (int, float))}
 
 
+def _as_of_cik(rows: list, as_of: dt.date) -> dict[int, float]:
+    """``{cik: value}`` from one frame's rows as a reader on ``as_of`` would see them: for each
+    company the value in the latest accession filed on or before that date, so a later filing or
+    restatement cannot reach back into a screen run before it.
+
+    A row with no ``filed`` date cannot be placed in time and is left out.
+    """
+    cutoff = as_of.isoformat()
+    best: dict[int, tuple[tuple[str, str], float]] = {}
+    for r in rows:
+        if not isinstance(r, dict) or not isinstance(r.get("val"), (int, float)):
+            continue
+        filed = str(r.get("filed") or "")[:10]
+        if not filed or filed > cutoff:
+            continue
+        stamp = (filed, str(r.get("accn") or ""))
+        cik = r["cik"]
+        if cik not in best or stamp > best[cik][0]:
+            best[cik] = (stamp, r["val"])
+    return {cik: v for cik, (_, v) in best.items()}
+
+
 class _Frames:
     """Every frame the screen needs, fetched a few at a time and read as ``{cik: value}``."""
 
-    def __init__(self, frame: Frame, keys: list[tuple[str, str, str]]):
+    def __init__(self, frame: Frame, keys: list[tuple[str, str, str]], as_of: dt.date | None = None,
+                 undated: list[str] | None = None):
         keys = list(dict.fromkeys(keys))
         with ThreadPoolExecutor(max_workers=FETCH_WORKERS) as ex:
             rows = list(ex.map(lambda k: frame(k[0], k[1], unit=k[2]), keys))
-        self._data = {k[:2]: _by_cik(r) for k, r in zip(keys, rows)}
+        self._data = {}
+        for k, r in zip(keys, rows):
+            if as_of is None:
+                self._data[k[:2]] = _by_cik(r)
+                continue
+            dated = [x for x in r if isinstance(x, dict) and x.get("filed")]
+            if r and not dated:
+                # the SEC's own frames carry no filing date: this source cannot be read point in
+                # time, so the figures are used as last reported and the caller is told
+                if undated is not None and "point-in-time unavailable: the frame source carries no filing dates" not in undated:
+                    undated.append("point-in-time unavailable: the frame source carries no filing dates")
+                self._data[k[:2]] = _by_cik(r)
+                continue
+            self._data[k[:2]] = _as_of_cik(r, as_of)
 
     def get(self, concept: str, period: str) -> dict[int, float]:
         return self._data.get((concept, period), {})
@@ -239,9 +280,15 @@ def _debt(fr: _Frames, period: str, cik: int) -> float | None:
     return short
 
 
-def build_companies(frame: Frame, years: list[int], quarters: list[tuple[str, str]], names: dict[int, dict]) -> list[dict]:
-    """Assemble screen_math's ``companies`` from EDGAR frames (``frame(concept, period, unit=)``)."""
-    fr = _Frames(frame, _frame_keys(years, quarters))
+def build_companies(frame: Frame, years: list[int], quarters: list[tuple[str, str]], names: dict[int, dict],
+                    as_of: dt.date | None = None, note: list[str] | None = None) -> list[dict]:
+    """Assemble screen_math's ``companies`` from EDGAR frames (``frame(concept, period, unit=)``).
+
+    ``as_of`` dates the reading: with it, every figure is the one filed by that date, so a screen
+    run on a past date sees only what a reader could have seen then. Without it, the frames are
+    read as they stand today, which is what the live screen does.
+    """
+    fr = _Frames(frame, _frame_keys(years, quarters), as_of=as_of, undated=note)
     latest = years[-1]
     end, prior_end = f"CY{latest}Q4I", f"CY{latest - 1}Q4I"
     financial = set().union(*(set(fr.get(c, end if instant else f"CY{latest}")) for c, instant in FINANCIAL_MARKERS))
@@ -285,9 +332,27 @@ def build_companies(frame: Frame, years: list[int], quarters: list[tuple[str, st
     return companies
 
 
-def coverage(frame: Frame, years: list[int]) -> dict[str, int]:
+def latest_shares(frame: Frame, today: dt.date) -> dict[int, float]:
+    """Each company's diluted share count from the most recent fiscal year the frames hold now.
+
+    A split-adjusted price must be paired with a share count on the same basis, and the count a
+    past screen saw (as reported then, before a later split) is not on it. This reads the frames
+    without a date, newest year first, so the count is today's.
+    """
+    out: dict[int, float] = {}
+    for year in range(today.year - 1, today.year - 6, -1):
+        rows = frame(SHARES, f"CY{year}", unit="shares")
+        if not rows:
+            continue
+        for cik, value in _by_cik(rows).items():
+            out.setdefault(cik, value)  # the newest year that reports wins
+    return out
+
+
+def coverage(frame: Frame, years: list[int], as_of: dt.date | None = None) -> dict[str, int]:
     """Companies reporting revenue under any concept, per year (frames are cached by now)."""
-    return {str(y): len(set().union(*(set(_by_cik(frame(c, f"CY{y}", unit="USD"))) for c in REVENUE))) for y in years}
+    pick = _by_cik if as_of is None else (lambda rows: _as_of_cik(rows, as_of))
+    return {str(y): len(set().union(*(set(pick(frame(c, f"CY{y}", unit="USD"))) for c in REVENUE))) for y in years}
 
 
 def quote(ticker: str) -> dict | None:
@@ -394,6 +459,19 @@ def run(ns: argparse.Namespace, frame: Frame | None = None, quoter: Callable[[st
         momentum_of: Callable[[list[str], dt.date], dict] = price_signals, aliases: dict[str, int] | None = None) -> dict:
     frame = frame or edgar.frame
     today = today or dt.date.today()
+    # One run's screens share this store: the first to need a quote or a history fetches it, and
+    # every later screen with an overlapping pool reads it. Prices from another run are not used.
+    snap_path = Path(ns.snapshot).expanduser() if getattr(ns, "snapshot", None) else None
+    snap: dict = {}
+    snapshot_stale = False
+    if snap_path:
+        data = snapshot.load(snap_path)
+        if data["quotes"] and not snapshot.fresh(data, today):
+            snapshot_stale = True
+            data = {"as_of": None, "quotes": {}, "history": {}}
+        snap = snapshot.stamped(data, today)
+        quoter = snapshot.quote_from(snap, quoter)
+        momentum_of = snapshot.signals_from(snap, momentum_of)
     latest = ns.year or today.year - 1
     years = list(range(latest - YEARS_SCREENED + 1, latest + 1))
     overrides = parse_overrides(ns.set)
@@ -489,6 +567,10 @@ def run(ns: argparse.Namespace, frame: Frame | None = None, quoter: Callable[[st
         sources={"fundamentals": "SEC EDGAR XBRL frames", "prices": "Yahoo (delayed)" if priced["count"] else None},
         flags=flags,
     )
+    if snap_path:
+        snapshot.save(snap_path, snap)
+        if snapshot_stale:
+            result["flags"].append({"code": "SNAPSHOT_STALE", "message": f"{snap_path} held prices from an earlier run; they were not used and are being replaced"})
     return result
 
 
@@ -508,6 +590,7 @@ def parser() -> argparse.ArgumentParser:
     p.add_argument("--exclude-held", action="store_true")
     p.add_argument("--all", action="store_true")
     p.add_argument("--symbols", action="append", metavar="SYM,SYM")
+    p.add_argument("--snapshot", metavar="FILE")
     return p
 
 

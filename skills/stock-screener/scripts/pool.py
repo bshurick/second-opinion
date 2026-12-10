@@ -166,9 +166,11 @@ def merge(run_dir: Path, held: list[str], flags: list[dict]) -> tuple[dict[str, 
     def row(ticker: str) -> dict:
         return rows.setdefault(ticker, {"ticker": ticker, "name": None, "origin": None, "held": ticker in held, "industry": None, "sector": None,
                                         "industry_verdict": None, "contrarian": None, "market_cap": None, "why": None, "screens": [],
-                                        "themes": [], "leader": False, "health": None, "failed_tests": []})
+                                        "themes": [], "leader": False, "health": None, "failed_tests": [], "prospects": None})
 
     for path in sorted((run_dir / "industries").glob("*.json")):
+        if path.name.startswith("canonical-"):  # the run's merged industry evidence, not a scan
+            continue
         data = _read(path)
         if not isinstance(data, list) or not all(isinstance(i, dict) and i.get("industry") for i in data):
             flags.append({"code": "INDUSTRY_FILE_SKIPPED", "message": f"{path.name} is not a JSON list of industry objects; its prospects are not in the pool"})
@@ -221,7 +223,7 @@ def merge(run_dir: Path, held: list[str], flags: list[dict]) -> tuple[dict[str, 
     limited: list[str] = []
     survivors: set[str] = set()
     for path in sorted((run_dir / "screen").glob("*.json")):
-        if path.name == HEALTH_FILE:
+        if path.name in (HEALTH_FILE, "prices.json"):  # the health check and the run's price store
             continue
         data = _read(path)
         if not isinstance(data, dict) or not isinstance(data.get("survivors"), list):
@@ -259,6 +261,7 @@ def merge(run_dir: Path, held: list[str], flags: list[dict]) -> tuple[dict[str, 
         flags.append({"code": "PROSPECT_SKIPPED", "message": f"left out for want of a usable ticker: {'; '.join(skipped[:10])}{' and more' if len(skipped) > 10 else ''}"})
     counts = {"industries": industries, "prospects": len({t for q in prospect_queues for t in q}), "screen_survivors": len(survivors),
               "themes": themes, "theme_prospects": len(theme_names)}
+    saved_prospects(run_dir, rows, flags)  # after every source has made its rows, screens included
     return rows, prospect_queues, screen_queues, counts
 
 
@@ -322,6 +325,32 @@ def batches(names: list[dict]) -> list[list[str]]:
         groups.setdefault(key, []).append(r["ticker"])
     flat = [t for key in sorted(groups, key=lambda k: k[0]) for t in groups[key]]  # stable: scanned industries first, each in first-seen order
     return [flat[i:i + BATCH] for i in range(0, len(flat), BATCH)]
+
+
+def saved_prospects(run_dir: Path, rows: dict[str, dict], flags: list[dict]) -> int:
+    """Attach each candidate's saved prospect tests (``context/*prospects.json``) to its row.
+
+    The scanners ran those tests before they named a prospect, so the counts, the size check and
+    the flags are figures a script produced. They ride along with the candidate through the card
+    and into the selection record; a candidate with no saved row keeps ``None`` — nothing here
+    invents a test nobody ran.
+    """
+    saved = 0
+    for path in sorted((run_dir / "context").glob("*prospects.json")):
+        data = _read(path)
+        rows_in = data.get("prospects") if isinstance(data, dict) else None
+        if not isinstance(rows_in, list):
+            flags.append({"code": "PROSPECT_FILE_SKIPPED", "message": f"{path.name} is not a prospects file; its tests are not in the pool"})
+            continue
+        for p in rows_in:
+            ticker = _ticker(p.get("ticker")) if isinstance(p, dict) else None
+            if not ticker or ticker not in rows:
+                continue
+            rows[ticker]["prospects"] = {"tests": p.get("tests"), "tests_passed": p.get("tests_passed"),
+                                         "size_ok": p.get("size_ok"), "flags": list(p.get("flags") or []),
+                                         "as_of": data.get("as_of")}
+            saved += 1
+    return saved
 
 
 def run(args: list[str]) -> dict:

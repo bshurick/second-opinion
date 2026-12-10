@@ -12,7 +12,7 @@ deep_prep = load_script("valuation/scripts/deep_prep.py")
 
 
 def _fake_build(flags=("ERP_DEFAULT", "ERP_STALE"), missing=(), dilution=-0.02):
-    def build(symbol, out_dir, level="card", workers=4):
+    def build(symbol, out_dir, level="card", workers=4, seed=None):
         out_dir = Path(out_dir)
         out_dir.mkdir(parents=True, exist_ok=True)
         inputs = {"business_type": "industrial",
@@ -39,9 +39,12 @@ def _fake_build(flags=("ERP_DEFAULT", "ERP_STALE"), missing=(), dilution=-0.02):
 def test_case_folder_skeleton_and_budget(monkeypatch, tmp_path, capsys):
     seen = {}
 
-    def build(symbol, out_dir, level="card", workers=4):
+    def build(symbol, out_dir, level="card", workers=4, seed=None):
         seen.update(symbol=symbol, out_dir=Path(out_dir), level=level)
-        return _fake_build()(symbol, out_dir, level, workers)
+        out = _fake_build()(symbol, out_dir, level, workers)
+        if seed is not None:
+            out = {**out, "seeded": True}
+        return out
 
     monkeypatch.setattr(deep_prep.pack, "build", build)
     case = tmp_path / "deep-HPQ"
@@ -100,7 +103,7 @@ def test_rerun_keeps_the_budget_spent(monkeypatch, tmp_path, capsys):
 
 
 def test_exit_codes_pass_through(monkeypatch, tmp_path, capsys):
-    def unknown(symbol, out_dir, level="card", workers=4):
+    def unknown(symbol, out_dir, level="card", workers=4, seed=None):
         raise InvalidInput("ZZZZ is not in the SEC ticker list")
 
     monkeypatch.setattr(deep_prep.pack, "build", unknown)
@@ -108,7 +111,7 @@ def test_exit_codes_pass_through(monkeypatch, tmp_path, capsys):
     assert rc == 2 and "SEC ticker list" in out["error"]
     assert not (tmp_path / "a" / "model.skeleton.json").exists() and not (tmp_path / "a" / "budget.json").exists()
 
-    def unconfigured(symbol, out_dir, level="card", workers=4):
+    def unconfigured(symbol, out_dir, level="card", workers=4, seed=None):
         raise ConfigError("EDGAR is not configured", code="CONFIG_MISSING")
 
     monkeypatch.setattr(deep_prep.pack, "build", unconfigured)
@@ -124,7 +127,7 @@ def test_exit_codes_pass_through(monkeypatch, tmp_path, capsys):
     assert rc == 2 and "nope.json" in out["error"]
 
 
-def _hollow_build(symbol, out_dir, level="card", workers=4):
+def _hollow_build(symbol, out_dir, level="card", workers=4, seed=None):
     """The pack when the SEC refuses every request: no edgar.json on disk, nearly everything missing."""
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -163,7 +166,7 @@ def test_edgar_json_with_the_filing_index_only_goes_on(monkeypatch, tmp_path, ca
 def _build_with_edgar(edgar_out, **kwargs):
     inner = _fake_build(**kwargs)
 
-    def build(symbol, out_dir, level="card", workers=4):
+    def build(symbol, out_dir, level="card", workers=4, seed=None):
         built = inner(symbol, out_dir, level, workers)
         (Path(out_dir) / "edgar.json").write_text(json.dumps(edgar_out))
         return built
@@ -215,7 +218,7 @@ def test_thin_edgar_history_is_flagged_with_its_message(monkeypatch, tmp_path, c
     """XOM's successor registrant: the filing index alone passes the EDGAR stop check, so the flag has to say it."""
     inner = _fake_build(missing=("intrinsic.json",))
 
-    def build(symbol, out_dir, level="card", workers=4):
+    def build(symbol, out_dir, level="card", workers=4, seed=None):
         built = inner(symbol, out_dir, level, workers)
         (Path(out_dir) / "edgar.json").write_text(json.dumps({"filings": {"latest_10k": None}}))
         built["summary"]["flags"] = [*built["summary"]["flags"], "THIN_EDGAR_HISTORY"]
@@ -239,9 +242,12 @@ def test_thin_edgar_history_is_found_without_the_pack_saying_so(monkeypatch, tmp
 def test_dotted_ticker_is_prepared_as_the_dash_form(monkeypatch, tmp_path, capsys):
     seen = {}
 
-    def build(symbol, out_dir, level="card", workers=4):
+    def build(symbol, out_dir, level="card", workers=4, seed=None):
         seen["symbol"] = symbol
-        return _fake_build()(symbol, out_dir, level, workers)
+        out = _fake_build()(symbol, out_dir, level, workers)
+        if seed is not None:
+            out = {**out, "seeded": True}
+        return out
 
     monkeypatch.setattr(deep_prep.pack, "build", build)
     rc, out = run_json(deep_prep, ["brk.b", "--case", str(tmp_path / "c")], capsys)

@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import copy
 import io
 import json
 import sys
+from pathlib import Path
 
 import pytest
 from page_dom import assert_page_help, render_and_audit, requires_chrome
@@ -89,7 +91,7 @@ def gfinal(symbol, price, scen, horizon=5, stress=None):
     """Growth finalist: scen [(name, value, irr)], first is central; stress is an optional (name, value, irr)."""
     f = finalist(symbol, price, scen + ([stress] if stress else []))
     if stress:
-        f["model"]["scenarios"][-1]["stress"] = True
+        f["model"]["scenarios"][-1].update({"stress": True, "risk_ids": ["rate", "credit"]})
     if horizon is not None:
         f["model"]["horizon"] = horizon
     return f
@@ -161,17 +163,20 @@ def _with_reference(f: dict, name: str, value: float, irr: float) -> dict:
 
 
 def test_growth_reference_scenario_is_never_best(capsys, monkeypatch) -> None:
-    f = _with_reference(gfinal("G", 100, [("Central", 130, 0.06), ("Bull", 200, 0.12)]), "Price-implied", 400, 0.35)
+    # A reference is the scenario the price implies, so its value sits at the price (100 here).
+    f = _with_reference(gfinal("G", 100, [("Central", 130, 0.06), ("Bull", 200, 0.12)]), "Price-implied", 100.5, 0.35)
     r = _grow([f], capsys, monkeypatch)["results"][0]
     assert r["best"]["name"] == "Bull" and r["verdict"] == "fail"
-    assert r["reference"] == [{"name": "Price-implied", "irr": 0.35, "value_per_share": 400}]
-    assert r["value_range"] == [130, 200]
+    assert r["reference"] == [{"name": "Price-implied", "irr": 0.35, "value_per_share": 100.5}]
+    assert r["value_range"] == [130, 200] and r["unsupported_labels"] == []
 
 
 def test_value_reference_scenario_is_not_gated(capsys, monkeypatch) -> None:
-    f = _with_reference(finalist("V", 50, [("Base", 62, 0.11), ("Bear", 45, 0.03)]), "Price-implied", 20, -0.2)
+    # Worth the price, so it carries no information about the downside and is left out of the gate.
+    f = _with_reference(finalist("V", 50, [("Base", 62, 0.11), ("Bear", 45, 0.03)]), "Price-implied", 50, 0.0)
     r = run_stdin(GATE, {"finalists": [f]}, capsys, monkeypatch)["results"][0]
     assert r["verdict"] == "pass" and r["worst"]["name"] == "Bear" and r["reference"][0]["name"] == "Price-implied"
+    assert r["unsupported_labels"] == []
 
 
 def test_growth_order_by_best(capsys, monkeypatch) -> None:
@@ -205,6 +210,20 @@ RENDER = "stock-screener/scripts/render_pick.py"
 SAMPLE = PLUGIN_ROOT / "docs/samples/stock-picker.json"
 
 
+def pick_selection(tickers) -> dict:
+    """The selection record the page orders by: SAFE, ABOVE and LOSS as finalists in that order."""
+    order = ["SAFE", "ABOVE", "LOSS"]
+    rows = []
+    for i, ticker in enumerate(tickers):
+        included = ticker in order
+        rows.append({"ticker": ticker, "mechanical_rank": i + 1, "included": included,
+                     "rank": order.index(ticker) + 1 if included else None,
+                     "reason": "a finalist, in the coordinator's order" if included else "not a finalist: its price score is 3"})
+    return {"version": 1, "as_of": "2026-10-05", "profile": "value",
+            "policy": {"rank": "coordinator", "mechanical": "price-first", "rubric": "quick-read-v1"},
+            "candidates": rows, "checks": []}
+
+
 def pick_input() -> dict:
     gate = load_script(GATE).run_gate({"finalists": [
         finalist("SAFE", 50, [("Base", 62, 0.11), ("Bear", 45, 0.03)]),
@@ -231,6 +250,7 @@ def pick_input() -> dict:
         "picks": {"SAFE": {"thesis": "Steady rail volumes at a fair price.", "bad_pick": "A freight recession."},
                   "ABOVE": {"thesis": "Cheap builder.", "bad_pick": "Rates to 8%."}},
         "missing_roles": [], "notes": ["Sample built from invented figures."],
+        "selection": pick_selection(["SAFE", "ABOVE", "LOSS", "OTHER"]),
     }
 
 
@@ -398,6 +418,7 @@ def _with_stress(f: dict, name: str) -> dict:
     for s in f["model"]["scenarios"]:
         if s["name"] == name:
             s["stress"] = True
+            s["risk_ids"] = ["rate", "credit"]  # the compound test names the two risks landing at once
     return f
 
 
@@ -459,13 +480,15 @@ def test_render_growth_page(tmp_path, capsys, monkeypatch) -> None:
     assert "upside to the best case (U)" in text
 
 
-def test_value_page_keeps_the_original_candidate_text(tmp_path, capsys) -> None:
+def test_value_page_words_the_candidate_order(tmp_path, capsys) -> None:
     rc, res = _render(pick_input(), tmp_path, capsys)
     assert rc == 0, res
     html = (tmp_path / "p.html").read_text()
-    sub = "Every company in the merged pool, scored 1 to 5 on business quality (Q), direction (D), industry tailwind (T) and price against value (V).</p>"
-    lead = "T industry tailwind, V price against value. ★ marks a finalist. Open a row for the reasons."
-    assert sub in html and lead in html
+    sub = ("Every company in the merged pool, scored 1 to 5 on business quality (Q), direction (D), industry tailwind (T) "
+           "and price against value (V), in the order the selection recorded.</p>")
+    # the page's help names the ranking and says it is not a sum of the scores
+    assert sub in html
+    assert "saved in selection.json" in html and "not by the sum of the scores" in html and "#N its place" in html
 
 
 def test_growth_page_is_titled_growth_picks(tmp_path, capsys, monkeypatch) -> None:
@@ -528,3 +551,100 @@ def test_render_pick_validates_themes(mutate, needle, tmp_path, capsys) -> None:
     mutate(data)
     rc, res = _render(data, tmp_path, capsys)
     assert rc == 2 and needle in res["error"], res
+
+
+# --- A label counts only when the model carries its evidence (scenarios.split, strict) ---
+
+
+def test_an_unsupported_reference_label_cannot_change_a_verdict(capsys, monkeypatch) -> None:
+    f = finalist("X", 50, [("Base", 60, 0.12), ("Bear", 40, -0.02)])
+    plain = run_stdin(GATE, {"finalists": [f]}, capsys, monkeypatch)["results"][0]
+    labelled = copy.deepcopy(f)
+    labelled["model"]["scenarios"][1]["reference"] = True
+    got = run_stdin(GATE, {"finalists": [labelled]}, capsys, monkeypatch)["results"][0]
+    assert plain["verdict"] == got["verdict"] == "fail"
+    assert got["unsupported_labels"] == [{"name": "Bear", "label": "reference",
+                                          "why": "value 40.00 against a price of 50.00 is not what the price implies"}]
+
+
+def test_an_unsupported_stress_label_cannot_change_a_verdict(capsys, monkeypatch) -> None:
+    f = finalist("X", 50, [("Base", 60, 0.12), ("Bear", 45, 0.03), ("Storm", 10, -0.5)])
+    plain = run_stdin(GATE, {"finalists": [f]}, capsys, monkeypatch)["results"][0]
+    labelled = copy.deepcopy(f)
+    labelled["model"]["scenarios"][2].update({"stress": True, "risk_ids": ["rate"]})
+    got = run_stdin(GATE, {"finalists": [labelled]}, capsys, monkeypatch)["results"][0]
+    assert plain["verdict"] == got["verdict"] == "fail"
+    assert plain["worst"]["name"] == got["worst"]["name"] == "Storm"
+    assert got["stress"] is None and got["unsupported_labels"][0]["label"] == "stress"
+
+
+def test_a_stress_label_with_two_risk_ids_is_honoured(capsys, monkeypatch) -> None:
+    f = finalist("X", 50, [("Base", 60, 0.12), ("Bear", 45, 0.03), ("Storm", 10, -0.5)])
+    f["model"]["scenarios"][2].update({"stress": True, "risk_ids": ["rate", "credit"]})
+    got = run_stdin(GATE, {"finalists": [f]}, capsys, monkeypatch)["results"][0]
+    assert got["verdict"] == "pass" and got["stress"]["name"] == "Storm"
+    assert got["unsupported_labels"] == [] and got["worst"]["name"] == "Bear"
+    assert got["value_range"] == [10, 60]
+
+
+def test_legacy_label_policy_keeps_the_old_reading_of_labels(capsys, monkeypatch) -> None:
+    f = finalist("X", 50, [("Base", 60, 0.12), ("Bear", 40, -0.02)])
+    f["model"]["scenarios"][1]["reference"] = True
+    got = run_stdin(GATE, {"label_policy": "legacy", "finalists": [f]}, capsys, monkeypatch)["results"][0]
+    assert got["verdict"] == "pass_flagged" and got["unsupported_labels"] == []
+
+
+def test_an_unknown_label_policy_is_exit_2(capsys, monkeypatch) -> None:
+    rc, out = run_stdin_error(GATE, {"label_policy": "loose", "finalists": [finalist("X", 50, [("B", 60, 0.1)])]}, capsys, monkeypatch)
+    assert rc == 2 and "label_policy" in out["error"]
+
+
+# --- The page's candidate order is the selection record's ---
+
+
+def _write(data: dict, tmp_path) -> Path:
+    src = tmp_path / "in.json"
+    src.write_text(json.dumps(data))
+    return src
+
+
+def _render_to(data: dict, out: Path, tmp_path, capsys) -> None:
+    run_json(load_script(RENDER), ["--in", str(_write(data, tmp_path)), "--out", str(out)], capsys)
+
+
+def test_the_page_order_is_the_records_order_whatever_the_input_order(tmp_path, capsys) -> None:
+    data = pick_input()
+    shuffled = copy.deepcopy(data)
+    shuffled["candidates"] = list(reversed(shuffled["candidates"]))
+    _render_to(data, tmp_path / "a.html", tmp_path, capsys)
+    _render_to(shuffled, tmp_path / "b.html", tmp_path, capsys)
+    assert (tmp_path / "a.html").read_text() == (tmp_path / "b.html").read_text()
+
+
+def test_a_candidate_missing_from_the_selection_is_exit_2(tmp_path, capsys) -> None:
+    data = pick_input()
+    data["candidates"].append({"ticker": "GHOST", "scores": {"quality": 3, "direction": 3, "tailwind": 3, "value": 3}})
+    rc, out = run_json(load_script(RENDER), ["--in", str(_write(data, tmp_path)), "--out", str(tmp_path / "p.html")], capsys)
+    assert rc == 2 and "GHOST" in out["error"] and "selection" in out["error"]
+
+
+def test_a_pick_input_without_a_selection_is_exit_2(tmp_path, capsys) -> None:
+    data = pick_input()
+    del data["selection"]
+    rc, out = run_json(load_script(RENDER), ["--in", str(_write(data, tmp_path)), "--out", str(tmp_path / "p.html")], capsys)
+    assert rc == 2 and "selection" in out["error"]
+
+
+def test_the_page_shows_the_recorded_rank_and_reason(tmp_path, capsys) -> None:
+    data = pick_input()
+    _render_to(data, tmp_path / "p.html", tmp_path, capsys)
+    html = (tmp_path / "p.html").read_text()
+    assert "#1" in html and "#3" in html and "a finalist, in the coordinator's order" in html
+
+
+@requires_chrome
+def test_every_candidate_shows_a_total_and_nothing_is_undefined(tmp_path, capsys) -> None:
+    """Caught a shipped page defect: the row template still read a total the server no longer sent."""
+    text = _dom_text(pick_input(), tmp_path, capsys)
+    assert "undefined" not in text
+    assert "14" in text  # each sample candidate scores 4 + 3 + 4 + 3

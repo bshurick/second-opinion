@@ -20,12 +20,12 @@ Saved picks are re-checked later against the valuation they were picked on, with
 - `lookback.py` runs the same screen as of an earlier year and shows what its survivors did since.
 - `screen_math.py` is the shared math. Its docstring is the contract: every criterion, the presets, the missing-data rules, the flags.
 - `screen.py --symbols SYM,SYM` screens only those tickers and reports each one in `checked` (`passed`, `failed`, `financial`), with `not_found` (no SEC filer) and `incomplete` (too little filing history).
-- The deep picker's mechanical work is five scripts, run in this order: `pick_prep.py`, `pool.py`, `cards.py`, `pick_assemble.py`, with `prospects.py` run by the industry scanners. The coordinator writes none of their files by hand.
+- The deep picker's mechanical work is six scripts, in this order: `pick_prep.py`, `pool.py`, `cards.py`, `pick_select.py`, `pick_assemble.py`, with `prospects.py` run by the scanners. The coordinator writes none of their files by hand.
 - `pick_prep.py` makes the run folder, writes the macro snapshot from FRED, runs the profile's screens one after another, and starts the search budget.
 - `prospects.py` runs the scanner's four prospect tests on up to 25 tickers in one call.
 - `pool.py` merges the scanners' prospects and the screens' survivors, trims to 40 names, health-checks them and splits them into quick-read batches.
 - `cards.py` fetches each pool name's research pack before any quick reader starts, so quick readers read files instead of running scripts.
-- `pick_assemble.py` applies the downside gate (`gate.py`'s own logic), builds `pick.json` and the page (`render_pick.py`'s own build), and prints the commands that save the picks.
+- `pick_select.py` records the finalist ranking and the reason for every candidate in `selection.json`; `pick_assemble.py` refuses a run whose finalists are not that record's, re-runs each valuation from its saved `model.json` before applying the downside gate (`gate.py`'s own logic), builds `pick.json` and the page (`render_pick.py`'s own build), and prints the commands that save the picks.
 - `budget.py` (a valuation script) is the only writer of `budget.json`.
 
 ### Presets (`screen_math.PRESETS`)
@@ -43,8 +43,7 @@ Saved picks are re-checked later against the valuation they were picked on, with
 
 - `value`, `quality`, `magic` and `payout` leave out real estate, where free cash flow misstates the business.
 - `graham` is his defensive rule unchanged and often returns nothing in an expensive market. The funnel shows which test emptied it. The usual loosening is `--set min_current_ratio=1.5` or `--set max_pe_times_pb=none`.
-- `magic` returns a long ranked list by design. Work from the top 20 to 30.
-- `fcf_basis` defaults to free cash flow **after** stock pay. `--set fcf_basis=fcf` switches that off.
+- `magic` returns a long ranked list by design: work from the top 20 to 30. `fcf_basis` defaults to free cash flow **after** stock pay; `--set fcf_basis=fcf` switches that off.
 
 ### How the price figures are built
 
@@ -55,16 +54,15 @@ Saved picks are re-checked later against the valuation they were picked on, with
 
 ### The price against its own trend
 
-- `ma200w_gap` is the latest weekly close against the average of the last 200 weekly closes, less 1 (negative below the line). `ma200w_slope` is that average against its value 52 weeks earlier, less 1. Each is null without 200 or 252 weeks of history.
-- `screen.py` reports both, and so do each `prospects.py` row's `trend` and each card's `trend`. No preset filters on them: `--set max_ma200w_gap=0` or `--set min_ma200w_slope=0` does, and a missing figure fails.
-- Look-backs run on 2026-11-16 found no consistent edge. Value survivors below the line did worse than those above it from 2022-07 (+13% against +61%) and 2023-07 (+20% against +27%), and better from 2024-07 (+49% against +11%). Nearly every growth survivor had a rising slope, so the slope did not separate them.
-- They describe the price against its own history, not against the business's value. Run `lookback.py` (its `summary.by_ma200w`) before leaning on either.
+- `ma200w_gap` is the latest weekly close against the average of the last 200 weekly closes, less 1 (negative below the line); `ma200w_slope` is that average against its value 52 weeks earlier, less 1. Each is null without 200 or 252 weeks of history.
+- `screen.py` reports both, and so do each `prospects.py` row's `trend` and each card's `trend`. No preset filters on them; `--set max_ma200w_gap=0` or `--set min_ma200w_slope=0` does.
+- The 2026-11-16 look-backs found no consistent edge: value survivors below the line did worse than those above it from 2022-07 (+13% against +61%) and 2023-07 (+20% against +27%), better from 2024-07 (+49% against +11%), and nearly every growth survivor had a rising slope. They describe the price against its own history: run `lookback.py` before leaning on them.
 
 ### What `lookback.py` reports
 
-- It dates the screen 1 July after `--year` (default three years back) and prices it as of that day.
-- It reports each survivor's total return since against the benchmark, the share that beat it, top-half against bottom-half of the ranking, and the rank correlation.
-- Its caveats: it is one period, companies delisted since are missing, and past value is approximated.
+- It dates the screen 1 July after `--year` (default three years back). Every figure is the one filed on or before that date, and it prices each company from that day's close and the share count, debt and cash on file by then.
+- It reports each survivor's total return since against the benchmark, the share that beat it, top-half against bottom-half of the ranking, and the tie-aware rank correlation (undefined, not perfect, when every return is the same).
+- `--from-year A --to-year B` repeats it for each screen date, up to six, and pools them with a bootstrap interval over the periods; a single date keeps its familiar shape and says it is one period. Its remaining caveat: companies delisted or acquired since are missing, so the report says the result favours what survived and never calls it an unbiased return.
 
 ### Company flags
 
@@ -91,7 +89,7 @@ The saved depth decides the default; when it is deep, the session's depth rule s
   2. In a growth run, a theme scout reads current dated news for three to five themes that may drive fast growth, marks how crowded each already is, and names each theme's prospects. Then three industry scanners research the sectors and name each industry's prospects.
   3. `pool.py` merges and health-checks the candidates, and `cards.py` fetches each one's research pack.
   4. Quick reads score each candidate, and three to five finalists get a deep valuation (the valuation skill's Deep steps).
-  5. `pick_assemble.py` applies the gate and builds the page.
+  5. `pick_select.py` records the ranking; `pick_assemble.py` applies the gate and builds the page.
 - **Where candidates come from.** Each industry contributes its prospects: companies chosen on trajectory over 8 quarters, free cash flow, price and how overlooked they are (the tests `prospects.py` runs), not on size. Prospects and screen survivors from every industry enter the pool; the industry verdict feeds the `tailwind` score and never removes a name.
   - In a growth run the theme scout's prospects (`context/themes.json`) join the pool too, with `origin` `theme` and `themes` naming the theme. They add to the scan and the screens and never narrow them.
 - **Subagents read, they do not fetch.** Each tool call costs a subagent time. Everything a script can fetch is on disk before a subagent starts: `context/macro.md` for the scanners, and a research pack per company for the quick readers.
@@ -139,6 +137,7 @@ The saved depth decides the default; when it is deep, the session's depth rule s
   | `cards/<TICKER>.data.json` | `cards.py` | The pool row plus `quick_value`, `value_hint`, `red_flags`, `direction`, `trend`, `analysts`, `insiders`, `flags`, `sentiment_flags`, `missing`, `index` |
   | `cards/<TICKER>.json`, `.md` | Quick readers | The scored card, and its notes |
   | `picks-notes.json` | The coordinator | A thesis and a "bad pick" sentence per finalist, `missing_roles`, `notes`, `profile` |
+  | `selection.json` | `pick_select.py` | The ranking that chose the finalists: per candidate its score, evidence, eligibility, a mechanical rank, the coordinator's order and the reason; plus the composition `checks` |
   | `gate.json`, `gate.out.json`, `pick.json`, `page.html` | `pick_assemble.py` | The gate's input and output, the page's input, and the page |
 
   - Each finalist's deep valuation keeps its own `DIR/deep-SYMBOL/` folder and page, beside the run folder.
@@ -256,25 +255,28 @@ Run with the Bash tool. Scripts print JSON.
 | Script | What it does |
 |---|---|
 | `screen.py` | Screens the whole market on a preset, prices the survivors and ranks them. `--set` overrides one criterion; a value of `none` switches it off. `--year` is the latest fiscal year. `--no-price` stops after the business tests. `--price-limit` caps how many survivors are priced. `--held` marks symbols already owned and `--exclude-held` leaves them out. `--all` adds every screened company. |
-| `lookback.py` | Runs the screen as of an earlier year and reports what its survivors did since against `--benchmark`. |
-| `screen_math.py` | Pure math on a JSON input. |
-| `render.py` | Turns a `screen.py` result into one HTML page for the Artifact tool. |
+| `lookback.py` | Runs the screen as of an earlier year (or several, `--from-year`/`--to-year`) from the filings on file then, and reports what its survivors did since against `--benchmark`. |
+| `pick_refresh.py` | What a rerun owes: a new 10-K, 10-Q or 8-K results item is `research`, a price move alone is `repricing` (`--repricing` re-runs the model with no agent), the rest are `current`. `pick_replay.py` compares two run folders on cost and agreement, and `pick_compare.py` compares the three selectors on one record. Neither is a backtest. |
+| `industry_artifact.py` | `from-scan --industries DIR` turns each scan's `topics` into `industries/canonical-<industry>.json`, the run's dated industry evidence; `merge --path FILE --update FILE` folds an accepted update in. |
+| `pick_outcomes.py` | The forward record: `add` writes every finalist (failures too) and a predetermined control sample into `outcomes.json`, `update` appends the realized and benchmark returns, `report` compares them with the central, worst and best cases at one, three and five years. Claims nothing about accuracy. |
+| `screen_math.py` | Pure math on a JSON input. `render.py` turns a `screen.py` result into one page for the Artifact tool. |
 | `pick_prep.py` | The deep picker's first step: the run folder, `context/macro.md`, the profile's screens into `screen/`, and `budget.json` on `picker-N`. Prints `run`, `macro`, `screens` (per screen `survivors`, `top`, `flags`, `path`), `budget` and `flags`. Safe to run again on the same folder. |
 | `prospects.py` | The four prospect tests for up to 25 tickers in one call. Prints `prospects` (per ticker `tests_passed`, `tests`, `size_ok`, `why`, `flags`), `not_found` and `flags`. The industry scanners run it. |
 | `budget.py` | The valuation skill's search budget script. `add` records the searches a stage used; with only the folder it prints the status. |
 | `pool.py` | Merges `industries/*.json` prospects and `screen/*.json` survivors into `pool.json`, trims to `--max`, runs the health check and makes the quick-read `batches`. Prints `pool`, `counts`, `batches`, `dropped` and `flags`. |
 | `cards.py` | Builds each pool name's research pack in `cards/<TICKER>/` and writes `cards/<TICKER>.data.json`. Prints `cards`, `failed`, `counts` and `flags`. A second run fetches only names without a pack from today; `--symbols SYM --force` rebuilds one. |
 | `deep_prep.py` | The valuation skill's prep script, in the form the picker uses for a finalist: the plan `valuation-picker` and one `--industry` flag per industry file. |
-| `pick_assemble.py` | The gate, `pick.json` and `page.html` from the run folder and each finalist's `deep-SYMBOL` folder. Prints `out`, `pick`, `gate` (counts), `picks`, `near_misses`, `save_commands` and `flags`. It writes all four files or none. |
-| `gate.py` | The deep picker's gate: `pass`, `pass_flagged` or `fail` per finalist, with reasons. The downside rule for a value run, the best-case rule for a growth run (`profile`, `min_upside`). `pick_assemble.py` runs it. |
-| `render_pick.py` | The deep picker's page: picks, near misses, funnel, industry map, candidates. `pick_assemble.py` runs it. |
+| `pick_select.py` | The selection record: `selection.json` from the cards, their data files, `pool.json` and the coordinator's `selection-in.json`. Prints `out`, `as_of`, `profile`, `included`, `excluded`, `checks` and `flags`. A price score raised above its hint needs a dated reason, an adjusted return and the delta; a levered name, a card that disagrees with its data file, or an undated evidence claim is exit 2. |
+| `pick_assemble.py` | The gate, `pick.json` and `page.html` from the run folder and each finalist's `deep-SYMBOL` folder. It reads `selection.json` first, requires each finalist to be a recorded finalist in the recorded order, and re-runs every valuation from `model.json` (value within a cent, return within a millionth, the same digest, a red team run of that model, no unresolved best case). Prints `out`, `pick`, `gate` (counts), `picks`, `near_misses`, `save_commands` and `flags`. It writes all four files or none. |
+| `gate.py` | The deep picker's gate: `pass`, `pass_flagged` or `fail` per finalist, with reasons. The downside rule for a value run, the best-case rule for a growth run (`profile`, `min_upside`). A stress or reference label counts only with the evidence for it (`label_policy`: `strict` by default, `legacy` to trust the labels); what it ignored is reported in `unsupported_labels`. `pick_assemble.py` runs it. |
+| `render_pick.py` | The deep picker's page: picks, near misses, funnel, industry map, candidates in the selection record's order (a finalist's #N, and why each name was or was not chosen), flags. `pick_assemble.py` runs it. |
 | `sentiment.py` | Per symbol, FINRA daily short-sale volume (not short interest), dated Yahoo headlines and `analysts` (Yahoo's price targets, rating counts, rating actions and estimates), with flags when a part is missing. `cards.py` runs it into each pack. |
 | `picks.py` | The saved picks: save a deep or light baseline, list, remove, `check` one against its baseline (`--record` keeps the result; `--release` uses an earnings release before the 10-Q), and `due`. `save-deep` also sets a watchlist alert at the valuation's worst-case value, `remove` takes it off, and `sync-watchlist` sets it for every deep pick. |
 | `track_math.py` | The re-check arithmetic `picks.py check` runs. Its docstring is the contract. |
 
 | Exit code | Meaning | What to show |
 |---|---|---|
-| 2 | Bad input. For `picks.py`, also an unknown pick or a page without embedded data. For `pool.py`, a run folder that does not exist or nothing to merge. For `cards.py`, no `pool.json`. For `pick_assemble.py`, a finalist without `model.out.json` or `returns.out.json`, a link that is not https, a notes file that is not the expected shape, or a card or industry object `render_pick.py` rejects; nothing is written. For `budget.py`, an unknown role or no `budget.json`. | `error` |
+| 2 | Bad input. For `picks.py`, also an unknown pick or a page without embedded data. For `pool.py`, a run folder that does not exist or nothing to merge. For `cards.py`, no `pool.json`. For `pick_select.py`, an unknown or repeated `--include` name, an override missing its dated reason, adjusted return or delta, a levered finalist, a card that disagrees with its data file, or an undated evidence claim. For `pick_assemble.py`, no `selection.json`, a finalist that is not a recorded finalist or not in the recorded order, a recorded finalist with no valuation, a card that changed after the record was written, a finalist without `model.json`, `model.out.json` or `returns.out.json`, a valuation whose outputs, scenario labels or central identity no longer match its input, no red team run of that model, an unresolved best case, a link that is not https, a notes file that is not the expected shape, or a card or industry object `render_pick.py` rejects; nothing is written. For `budget.py`, an unknown role or no `budget.json`. | `error` |
 | 4 | `pick_prep.py`: `EDGAR_USER_AGENT` is not set, and nothing is created. `picks.py`: `SKILL_MISSING`, the fundamental-research skill is not installed. | `error` |
 | 5 | EDGAR or Yahoo error | `hint` |
 | 6 | Python deps missing | the error |
@@ -368,14 +370,14 @@ The scripts do the fetching and the file assembly. Do not write `macro.md`, `poo
    - the search cap of 1 per company, as a hard limit
    - the instruction to start from each company's `cards/<TICKER>.data.json` and the `INDEX.md` it names in `index`. The index holds the pack's files and the resolved script commands, so the prompt lists neither.
 10. Run `budget.py DIR/pick-DATE add quick_reads=N` once, with the total the quick readers reported. If a quick reader failed, keep its name for `missing_roles`.
-11. Rank the cards (`cards/<TICKER>.json`) by their four scores with judgement, and choose three finalists, or up to five when the person asks and the search plan from step 4 covers them:
-    - only names whose `leverage.ok` in `cards/<TICKER>.data.json` is true or null. A null for missing figures needs the card to show the balance sheet is sound; a false is never a finalist
-    - the gate tests the price, and the quality and direction scores do not: a great business at a price that already assumes it fails. Rank on the price score first (`value`, or `upside` in a growth run), then the other three. A finalist with a price score of 2 or less needs a reason in `notes`
-    - in a growth run, read each candidate's `yardstick` in its data file before choosing: a `growth_for_upside` well above its `benchmark` means the best case must beat the consensus for years, which is how the 2026-11-15 run's NVDA, ALAB and DAVE failed
-    - in a growth run, at least one finalist covered by at most 15 analysts (`analysts.count`) or worth under $20B, when one with an `upside` of 3 or more survives: the most-watched names are the ones the price has caught up with
-    - at least one contrarian when one survives; no more than two from one industry, and no more than two riding the same theme (AI data-center spending, GLP-1 drugs, one customer) whatever their industry labels
-    - in a growth run, no more than one finalist from a theme the scout marked `crowded`
-    - held names allowed, and marked. Keep the rest of the ranking: step 12 draws on it
+11. Choose the finalists, then record the choice: write `DIR/pick-DATE/selection-in.json` (every part optional), then run `pick_select.py --run DIR/pick-DATE --include SYM,SYM,SYM` with the finalists in your order of preference. It writes `selection.json` and prints `checks`.
+    - `reasons`: one line per name you chose or passed on, saying why; the page shows it. `readers` and `contradicts` record who scored a card and dated evidence against it.
+    - `overrides`: where a price score sits above its hint, `{"reason": "<YYYY-MM-DD>: what you found", "adjusted_return": <number>, "delta": <score minus the hint>}`; missing any of the three is exit 2.
+    - `checks` are industry diversity, theme concentration, a contrarian when one survives, and a less-watched growth finalist. A failure is a reason to reconsider, not a block: say why in `reasons`. To change the finalists, edit `selection-in.json` and rerun.
+    - Choose three finalists, or up to five when the person asks and the search plan from step 4 covers them. Only names whose `leverage.ok` in `cards/<TICKER>.data.json` is true or null: a null for missing figures needs the card to show a sound balance sheet, and a false is never a finalist (`pick_select.py` exits 2 on one).
+    - The gate tests the price, and the quality and direction scores do not: a great business at a price that already assumes it fails. Rank on the price score first, then the other three; a finalist scoring 2 or less needs a reason.
+    - In a growth run, read each candidate's `yardstick` first: a `growth_for_upside` well above its `benchmark` means the best case must beat the consensus for years, which is how the 2026-11-15 run's NVDA, ALAB and DAVE failed.
+    - Held names allowed, and marked. Keep the rest of the ranking: step 12 draws on it.
 12. Run the valuation skill's **Deep** steps on the finalists in two waves: two finalists first, then the rest.
     - When the first wave is done, read why each failed or passed (`returns.out.json` and the case's `ledger.json`) before starting the second. Swap a second-wave finalist for the next name in the ranking when it shares the first wave's reason for failing: the same theme, or a price that already assumes more growth than its benchmark. Say the swap in `notes`.
     - Each finalist gets its own `DIR/deep-SYMBOL/` folder, its own `budget.json` and a published page.
@@ -387,13 +389,11 @@ The scripts do the fetching and the file assembly. Do not write `macro.md`, `poo
     - Keep each finalist's https page link for step 14.
     - If a valuation cannot finish (its `deep_prep.py` exits 5, or it never reaches a `deep_run.py` run), leave that finalist out of step 14 and say so in `notes`.
 13. Write `DIR/pick-DATE/picks-notes.json`:
-    - `picks`: for every finalist, `{"SYM": {"thesis": "...", "bad_pick": "..."}}`, both from its deep valuation. Write one for each finalist: the gate has not run yet, and `pick_assemble.py` drops the entry of a finalist that fails it.
-    - `missing_roles`: a list of the scanners, quick readers and valuation roles that failed
-    - `notes`: a list of anything cut to stay within the plan, and the finalists left out
+    - `picks`: for every finalist, `{"SYM": {"thesis": "...", "bad_pick": "..."}}`, both from its deep valuation. Write one for each finalist: the gate has not run yet, and `pick_assemble.py` drops the entry of a finalist that fails it. `missing_roles` lists the scanners, quick readers and valuation roles that failed; `notes` anything cut to stay within the plan and the finalists left out.
     - `profile`: the profile from step 2. The run's own `run.json` decides the page's profile; this field is only read for a run folder that has none.
-14. Run `pick_assemble.py --run DIR/pick-DATE --finalists SYM=URL,SYM=URL`, pairing each finalist with its deep-valuation page link. In a value run add `--hurdle R` or `--floor R` when the person changed them; in a growth run add `--min-upside R` when the person gave a multiple (`--hurdle` and `--floor` exit 2 there).
+14. Run `pick_assemble.py --run DIR/pick-DATE --finalists SYM=URL,SYM=URL`, pairing each finalist with its deep-valuation page link, in the order `selection.json` recorded. In a value run add `--hurdle R` or `--floor R` when the person changed them; in a growth run add `--min-upside R` when the person gave a multiple (`--hurdle` and `--floor` exit 2 there).
     - It runs the gate, and writes `gate.json`, `gate.out.json`, `pick.json` and `page.html`.
-    - If it exits 2, fix what the `error` names (a finalist without a finished valuation, or a card it rejects) and rerun. Nothing was written.
+    - It exits 2 when the finalists are not the selection's finalists in its order, when a recorded card changed since, or when a valuation is stale, unred-teamed or has no best case. Fix what the `error` names — rerun `pick_select.py` when the selection itself changed — and rerun. Nothing was written.
     - If `flags` is not empty, do what `references/picker-flags.md` says.
 15. Publish `DIR/pick-DATE/page.html` (the `out` path) with the Artifact tool: icon search, description "Deep picks as of DATE" ("Deep growth picks as of DATE" for a growth run).
 16. Run each command in `save_commands` exactly as printed. Each saves one pick for re-checks and carries `--style growth` or `--style value`.

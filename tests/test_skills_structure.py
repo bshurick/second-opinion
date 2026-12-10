@@ -741,3 +741,24 @@ def test_page_skills_save_a_local_page_before_markdown(skill_name: str) -> None:
         f"{skill_name}: a step still sends a session without the Artifact tool straight to markdown"
     )
     assert (SKILLS_ROOT / "get-started" / "scripts" / "local_page.py").is_file()
+
+
+# Search on exception: the briefs ask for zero searches and make an exception name its belief.
+SEARCH_ON_EXCEPTION = [
+    "**Start at zero.**",
+    "an unresolved external belief that can change the model or the value",
+    "whether the result changed the ledger or the model",
+    "a direct fetch of a primary source",
+]
+
+
+def test_the_deep_roles_start_from_the_pack_not_from_searches() -> None:
+    text = (SKILLS_ROOT / "valuation" / "references" / "deep-roles.md").read_text()
+    for rule in SEARCH_ON_EXCEPTION[:3]:
+        assert rule.lower() in text.lower(), f"deep-roles.md: missing the search rule: {rule}"
+
+
+def test_the_quick_reader_starts_at_zero_searches() -> None:
+    text = (SKILLS_ROOT / "stock-screener" / "references" / "picker-roles.md").read_text()
+    assert "Start at zero" in text and "canonical industry artifact" in text
+    assert "0, or 1 per company for an unresolved external belief" in text

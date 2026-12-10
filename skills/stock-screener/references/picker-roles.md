@@ -84,9 +84,10 @@ Each section is the brief for one deep-picker subagent. The coordinator hands a 
   |---|---|
   | Theme scout | 6 |
   | Industry scanner | 6 |
-  | Quick reader | 1 per company |
+  | Quick reader | 0, or 1 per company for an unresolved external belief |
 
-- Never spend a search on what the files hold: macro figures (`context/macro.md`), the company's own results and guidance (the pack's `releases/`), analyst targets and consensus (`sentiment.json`), or the text of its filings.
+- **Start at zero.** A quick read is answered by the pack, the canonical industry artifact (`industries/canonical-*`) and the macro snapshot; the cap is a ceiling, not an allowance. Spend the one search only for an unresolved external belief that would change the price score, and say in the card's `value` reason the belief, why the files were not enough and what the search found.
+- Never spend a search on what the files hold: macro figures (`context/macro.md`), the company's own results and guidance (the pack's `releases/`), analyst targets and consensus (`sentiment.json`), the canonical industry artifact, or the text of its filings.
 - Fetch primary sources directly before searching: government data (EIA, Census, BLS, FRED), trade-body releases and company investor-relations pages by URL. A direct fetch does not spend a search.
 - Save searches for what needs them: news, earnings-call coverage and competitor coverage.
 - At the cap, stop searching, and say which claims you could not check.
@@ -157,6 +158,10 @@ Your job is to find where fast growth may come from next, starting from what is 
 `crowding` is one of `crowded`, `mixed` or `overlooked`. The file is one JSON object and nothing else; `pool.py` and `pick_assemble.py` read it. Leave stock verdicts out, as everywhere: a theme describes what may grow, not what to buy.
 
 ## Industry scanner
+
+The scan writes both its industry objects and the run's canonical evidence for each industry.
+- In each industry object, add `topics`: `{"market-size"|"competitors"|"pricing-and-costs"|"regulation"|"structural-threats": "<the claim in one sentence>"}`, each claim also in `evidence` with its source and date. `industry_artifact.py from-scan --industries DIR` turns them into `canonical-<industry>.json`.
+- That artifact is the run's dated record of the industry. A finalist's Industry role reads it first and adds only company news, company-versus-peer positioning and contradictory evidence; the coordinator merges an accepted update with `industry_artifact.py merge`, and no two agents write the artifact at once.
 
 Search cap: 6, unless the prompt gives another. Output:
 

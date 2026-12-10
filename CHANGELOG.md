@@ -1,5 +1,81 @@
 # Changelog
 
+## 1.23.0
+
+- refresh: `pick_refresh.py` reports what a rerun of a saved run owes — which finalists need
+  research (a new 10-K, 10-Q or 8-K results item, a contradicted belief), which need only a re-price
+  because the price moved, and which are current — and with `--repricing` re-runs the valuation
+  engine (`deep_run.py --label refresh`) with no research agent. Nothing is scheduled.
+- valuation: `deep_resume.py` says which research roles a rerun has to redo, from each role's
+  findings file and the ledger beliefs a later dated entry contradicted.
+
+## 1.22.0
+
+- deep picker: the scanners' saved prospect tests join the pool and ride with each candidate into
+  its card and its selection record, so a score sits beside the figures behind it.
+- deep picker: `pick_select.py` records a preflight (the quick value's bear, central and bull cases
+  as annual returns at today's price) and prints one `comparison` table over every shortlisted
+  candidate. It is a ranking aid, never a gate.
+- evaluation: `pick_compare.py` compares the coordinator's ranking with a deterministic price-first
+  baseline and an evidence-assisted selector on the same stored candidates, and names no winner.
+
+## 1.21.0
+
+- deep picker: the run's screens share one market snapshot (`screen/prices.json`), so a name in
+  several price pools is asked of Yahoo once, and a snapshot from an earlier run is not used.
+- deep picker: a finalist's deep pack starts from its quick reader's card — the card pack's complete
+  `edgar.json`, `earnings.json`, releases and `sentiment.json` are reused (marked `seeded`) and the
+  scored card and notes land in the baseline as dated evidence.
+- research: an accession-addressed filing or exhibit body is kept in a research store and fetched
+  once ever, with a manifest of hash, source date, freshness class and missing parts; a body that no
+  longer matches its hash is a miss.
+- deep picker: one canonical, dated industry artifact per run (`industries/canonical-<industry>.json`),
+  merged rather than restated, so a finalist's Industry role adds only company news, positioning and
+  contradictions.
+- research: the role briefs ask for zero searches by default. A search is for an unresolved external
+  belief that can change the model or the value, and records the belief, why the local evidence was
+  short, the query and whether it changed anything. The caps stay as ceilings.
+
+## 1.20.0
+
+- lookback: the past screen is point in time. Every EDGAR figure is the latest accession filed on or
+  before the screen date, so a later filing or restatement cannot change what it reports, and each
+  company is priced from that day's close and the share count, debt and cash on file by then instead
+  of today's market value scaled backwards.
+- lookback: `--from-year`/`--to-year` runs up to six screen dates and pools them, with a bootstrap
+  interval over the periods (median return, beat share, rank correlation) and a coverage block.
+- evaluation: the rank correlation is tie-aware and undefined (not perfect) when every return is the
+  same, and a constant sample no longer scores 1.0.
+- evaluation: `pick_replay.py` compares two run folders on searches by role, missing roles, dated
+  evidence, finalists, verdicts and valuations per pass, plus the agreement between them. An
+  engineering comparison, not a return backtest.
+- evaluation: `pick_outcomes.py` keeps a forward record of every finalist, failures included, and a
+  predetermined control sample in `outcomes.json`, and reports the realized return against the
+  central, worst and best cases at one, three and five years.
+
+## 1.19.0
+
+- deep picker: `pick_select.py` writes `selection.json` between the quick reads and the deep
+  valuations — every candidate's card version, hint and score with the delta, adjusted return,
+  evidence, eligibility and a price-first mechanical rank, the coordinator's finalist order, and
+  why each name was or was not chosen, plus checks for industry diversity, theme concentration, a
+  contrarian and a less-watched growth finalist. A price score raised above its hint needs a dated
+  reason, an adjusted return and the delta.
+- deep picks page: candidates appear in the order the selection recorded, a finalist's place shown
+  as #N with the reason it was chosen; the page no longer ranks them by a sum of the scores.
+- deep picker: a `reference` or `stress` scenario label counts only when the model carries its
+  evidence — a reference is worth the price within 1%, the stress test names at least two distinct
+  `risk_ids` — and an unsupported label is ignored and named, so it cannot change a verdict.
+  `--label-policy legacy` keeps the old reading.
+- valuation model: `central` names the central scenario (default the first) and is echoed;
+  scenario `risk_ids` name the risks a story puts in play, at most one unless the scenario is the
+  compound stress test.
+- deep picker: `pick_assemble.py` refuses a run the selection record does not support (a finalist
+  it did not include, an order it does not give, a card changed since), re-runs every valuation
+  from its saved `model.json` (the value within a cent, the return within a millionth, one input
+  digest across the model, the outputs and the run history), and requires a red team run of that
+  model with no unresolved `NO_BEST_CASE`.
+
 ## 1.18.6
 
 - market page: Indices, rates and macro moves up to sit right after the headline analysis, as a grid of small tiles (last value, then the day · week move) in place of the table, two rows on a desktop.

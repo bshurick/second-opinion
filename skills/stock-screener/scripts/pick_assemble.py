@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Usage: pick_assemble.py --run DIR --finalists SYM=URL[,SYM=URL...] [--cases DIR] [--hurdle R]
                          [--floor R] [--min-upside R] [--notes FILE] [--as-of YYYY-MM-DD]
+                         [--label-policy strict|legacy]
 
 The deep picker's last mechanical step: the downside gate, ``pick.json`` and the picks page, from
 the run folder and each finalist's deep-valuation folder. Nothing is fetched.
@@ -13,7 +14,14 @@ value run. A growth run passes ``{"profile": "growth", "min_upside"}`` to the ga
 ``--hurdle`` or ``--floor``; a value run exits 2 on ``--min-upside``.
 
 ``--finalists`` pairs each finalist with the https link of its published deep valuation
-(repeatable; the order given is kept in ``gate.json``). ``--cases`` is the folder holding the
+(repeatable; the order given is kept in ``gate.json``). It must be the order and the membership of
+the run's ``selection.json`` (pick_select.py's record): a finalist the record left out, a recorded
+finalist with no deep valuation, an order the record does not support, a recorded card that has
+changed since, a card that disagrees with its data file, or a recorded failed balance-sheet check is
+exit 2 with nothing written. The record also passes into ``pick.json`` as ``selection``.
+
+``--label-policy`` (``strict`` by default) decides whether a stress or reference label counts only
+with the evidence for it; it passes into the gate unchanged (see gate.py). ``--cases`` is the folder holding the
 ``deep-SYM`` case folders (default: the run folder's parent). Reads, per finalist,
 ``deep-SYM/model.out.json`` and ``returns.out.json`` (deep_run.py's files), and from the run
 folder ``industries/*.json``, ``cards/<TICKER>.json`` (the quick readers' cards; ``*.data.json``
@@ -80,7 +88,7 @@ from typing import Any
 _HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(_HERE.parents[2] / "lib"))
 
-from second_opinion import brokerage, output, page, settings  # noqa: E402
+from second_opinion import brokerage, output, page, selection, settings  # noqa: E402
 from second_opinion.errors import InvalidInput  # noqa: E402
 
 BUDGET_SCRIPT = _HERE.parents[1] / "valuation" / "scripts" / "budget.py"
@@ -105,6 +113,7 @@ def parser() -> argparse.ArgumentParser:
     p.add_argument("--min-upside", dest="min_upside", type=float)
     p.add_argument("--notes")
     p.add_argument("--as-of", dest="as_of")
+    p.add_argument("--label-policy", dest="label_policy", choices=("strict", "legacy"), default="strict")
     return p
 
 
@@ -147,11 +156,21 @@ def parse_finalists(items: list[str]) -> list[tuple[str, str]]:
     return out
 
 
+VALUE_TOLERANCE = 0.01   # model.py rounds a value per share to two decimals
+RETURN_TOLERANCE = 1e-6  # returns.py rounds an annual return to six
+PRICE_TOLERANCE = 0.01   # the price a run used, against the price the returns used
+
+
+def _is_num(v: object) -> bool:
+    return isinstance(v, (int, float)) and not isinstance(v, bool)
+
+
 def gate_input(finalists: list[tuple[str, str]], cases: Path, hurdle: float | None, floor: float | None,
-               profile: str = "value", min_upside: float | None = None) -> dict:
+               profile: str = "value", min_upside: float | None = None, label_policy: str = "strict") -> dict:
     rows = []
     for symbol, url in finalists:
         case = cases / f"deep-{symbol}"
+        check_valuation(symbol, case)
         loaded = {}
         for name in ("model.out.json", "returns.out.json"):
             path = case / name
@@ -163,7 +182,7 @@ def gate_input(finalists: list[tuple[str, str]], cases: Path, hurdle: float | No
         model, rets = loaded["model.out.json"], loaded["returns.out.json"]
         price = rets.get("price") if rets.get("price") is not None else model.get("price")
         rows.append({"symbol": symbol, "price": price, "page": url, "model": model, "returns": rets})
-    out: dict[str, Any] = {"finalists": rows}
+    out: dict[str, Any] = {"label_policy": label_policy, "finalists": rows}
     if profile == "growth":
         return {"profile": "growth", "min_upside": min_upside, **out}
     if hurdle is not None:
@@ -171,6 +190,129 @@ def gate_input(finalists: list[tuple[str, str]], cases: Path, hurdle: float | No
     if floor is not None:
         out["floor"] = floor
     return out
+
+
+def check_valuation(symbol: str, case: Path) -> None:
+    """The valuation is the one its saved input produces, and it was finished and red-teamed.
+
+    A gate reads ``model.out.json`` and ``returns.out.json``; those are only the same valuation as
+    ``model.json`` if the arithmetic is re-run and agrees, and the whole check is only meaningful if
+    the model names its central scenario, a red-team run saw this exact model, and the best case
+    exists. Checked here, in this order, so an error names the first real problem.
+    """
+    params = _read(case / "model.json")
+    if not isinstance(params, dict):
+        raise InvalidInput(f"finalist {symbol} has no model.json in {case}; run deep_run.py --case {case} first")
+    runs = _read(case / "runs.json")
+    if not isinstance(runs, list) or not runs:
+        raise InvalidInput(f"finalist {symbol} has no usable runs.json in {case}; run deep_run.py --case {case} first")
+    for name in ("model.out.json", "returns.out.json"):
+        if not (case / name).is_file():
+            raise InvalidInput(f"finalist {symbol} has no {name} in {case}; run deep_run.py --case {case} first")
+    model, rets = _read(case / "model.out.json"), _read(case / "returns.out.json")
+    if not isinstance(model, dict) or not isinstance(rets, dict):
+        raise InvalidInput(f"finalist {symbol}: model.out.json or returns.out.json in {case} is not a JSON object; run deep_run.py --case {case}")
+    scenarios = model.get("scenarios") or []
+    if not params.get("central") or model.get("central") != (scenarios[0] if scenarios else {}).get("name"):
+        raise InvalidInput(f"{symbol}: the model does not name its central scenario; set central in model.json and rerun deep_run.py --case {case}")
+    model_mod = _load(_HERE.parents[1] / "valuation" / "scripts" / "model.py")
+    current = model_mod.digest(params)
+    saved = {model.get("input_digest"), rets.get("model_digest"), runs[-1].get("model_digest")}
+    if saved != {current}:
+        raise InvalidInput(f"{symbol}: model.json has changed since its last run (digest mismatch); run deep_run.py --case {case}")
+    rerun = model_mod.run_model({k: v for k, v in params.items() if not str(k).startswith("_")})
+    if model.get("central") != rerun.get("central") or params.get("central") != rerun.get("central"):
+        raise InvalidInput(f"{symbol}: model.out.json names {model.get('central')!r} as the central scenario and "
+                           f"model.json implies {rerun.get('central')!r}; run deep_run.py --case {case}")
+    for row in rerun["scenarios"]:
+        there = next((s for s in scenarios if s.get("name") == row["name"]), None)
+        if there is None:
+            raise InvalidInput(f"{symbol}: model.out.json has no scenario '{row['name']}', which model.json values; "
+                               f"run deep_run.py --case {case}")
+        saved_value = there.get("value_per_share")
+        if not _is_num(saved_value) or abs(float(saved_value) - float(row["value_per_share"])) > VALUE_TOLERANCE:
+            raise InvalidInput(f"{symbol}: model.out.json does not match model.json — scenario '{row['name']}' is "
+                               f"{saved_value} there and {row['value_per_share']} when rerun; "
+                               f"run deep_run.py --case {case}")
+        # A label is part of the valuation: one only in the saved output would change the gate's reading
+        if (bool(there.get("stress")), bool(there.get("reference")), list(there.get("risk_ids") or [])) != \
+                (bool(row.get("stress")), bool(row.get("reference")), list(row.get("risk_ids") or [])):
+            raise InvalidInput(f"{symbol}: scenario '{row['name']}' carries different labels in model.out.json than in "
+                               f"model.json; run deep_run.py --case {case}")
+    if len(scenarios) != len(rerun["scenarios"]):
+        raise InvalidInput(f"{symbol}: model.out.json has {len(scenarios)} scenarios and model.json has {len(rerun['scenarios'])}; run deep_run.py --case {case}")
+    reret = _load(_HERE.parents[1] / "valuation" / "scripts" / "returns.py").run_returns(rerun["returns_input"])
+    price, was = reret.get("price"), rets.get("price")
+    if not _is_num(price) or not _is_num(was) or float(was) <= 0:
+        raise InvalidInput(f"{symbol}: returns.out.json has no usable price; run deep_run.py --case {case}")
+    if abs(float(price) / float(was) - 1) > PRICE_TOLERANCE:
+        raise InvalidInput(f"{symbol}: returns.out.json was computed at {was} and model.json implies {price}; run deep_run.py --case {case}")
+    there_by = {s.get("name"): s.get("irr") for s in rets.get("scenarios") or [] if isinstance(s, dict)}
+    for row in reret["scenarios"]:
+        mine = there_by.get(row["name"])
+        if row["irr"] is None or mine is None:
+            continue
+        if not _is_num(mine) or abs(float(mine) - float(row["irr"])) > RETURN_TOLERANCE:
+            raise InvalidInput(f"{symbol}: returns.out.json does not match model.json — scenario '{row['name']}' earns "
+                               f"{mine} there and {row['irr']} when rerun; run deep_run.py --case {case}")
+    current_runs = [r for r in runs if r.get("model_digest") == current]
+    if not any(str(r.get("label") or "").lower().replace("-", " ").startswith("red team") for r in current_runs):
+        raise InvalidInput(f"{symbol}: no red team run of the current model; run deep_run.py --case {case} --label red-team")
+    if any(f.get("code") == "NO_BEST_CASE" for f in current_runs[-1].get("flags") or []):
+        raise InvalidInput(f"{symbol}: NO_BEST_CASE is unresolved — the model has no scenario better than the central one; "
+                           f"add a dated best case and rerun deep_run.py --case {case}")
+
+
+def read_selection(run_dir: Path) -> dict:
+    """The run's selection.json (pick_select.py's record), checked for the shape assembly needs."""
+    data = _read(run_dir / "selection.json")
+    if not isinstance(data, dict) or data.get("version") != 1 or not isinstance(data.get("candidates"), list):
+        raise InvalidInput(f"the run has no usable selection.json; run pick_select.py --run {run_dir} first")
+    return data
+
+
+def check_selection(run_dir: Path, symbols: list[str], rows: dict[str, dict]) -> None:
+    """Every finalist is a recorded finalist, in the recorded order, with the card the record names.
+
+    The page's ranking has to be the ranking that chose the finalists, so the two are compared
+    here rather than left to the page: an order the record does not support, a finalist the record
+    left out, or a card rescored since the record was written is exit 2 with nothing written.
+    """
+    for symbol in symbols:
+        row = rows.get(symbol)
+        if row is None or not row.get("included"):
+            raise InvalidInput(f"{symbol} is not among the selection's finalists; rerun pick_select.py --run {run_dir} to add it")
+    order = [str(r["ticker"]) for r in sorted((r for r in rows.values() if r.get("included")),
+                                              key=lambda r: r.get("rank") if isinstance(r.get("rank"), int) else 0)]
+    expected = [s for s in order if s in symbols]
+    if symbols != expected:
+        first = next(i for i, (a, b) in enumerate(zip(symbols, expected)) if a != b)
+        raise InvalidInput(f"--finalists lists {symbols[first]} where the selection has {expected[first]}; "
+                           f"the selection order is {', '.join(expected)}")
+    missing = [t for t in order if t not in symbols]
+    if missing:
+        raise InvalidInput(f"selection includes {', '.join(missing)}, which has no deep valuation; "
+                           f"rerun pick_select.py --run {run_dir} without it and say why in notes")
+    # every card the record holds, so a card rescored after the selection cannot reorder the page
+    for ticker, row in rows.items():
+        path = run_dir / "cards" / str(row.get("card") or f"{ticker}.json")
+        if not path.is_file():
+            raise InvalidInput(f"cards/{row.get('card') or ticker + '.json'} is gone since the selection was recorded; rerun pick_select.py --run {run_dir}")
+        if selection.card_version(path) != row.get("card_version"):
+            raise InvalidInput(f"cards/{path.name} changed after the selection was recorded; rerun pick_select.py --run {run_dir}")
+    for symbol in symbols:
+        row = rows[symbol]
+        if (row.get("eligibility") or {}).get("leverage") == "high":
+            raise InvalidInput(f"{symbol}: the selection records a failed balance-sheet check, and a levered name is never a finalist")
+        card_path = run_dir / "cards" / str(row.get("card") or f"{symbol}.json")
+        data_path = run_dir / "cards" / f"{symbol}.data.json"
+        if not data_path.is_file():
+            raise InvalidInput(f"{symbol}: cards/{symbol}.data.json is missing, so its quick value cannot be checked; rebuild it with cards.py --symbols {symbol}")
+        card, data = _read(card_path), _read(data_path)
+        if not isinstance(card, dict):
+            raise InvalidInput(f"{symbol}: cards/{card_path.name} is not a JSON object; fix the card and rerun pick_select.py")
+        if not isinstance(data, dict) or not selection.quick_value_agrees(card, data):
+            raise InvalidInput(f"{symbol}: the card's quick value disagrees with cards/{symbol}.data.json; rescore the card and rerun pick_select.py")
 
 
 def read_notes(path: Path | None) -> dict:
@@ -236,13 +378,18 @@ def run(args: list[str]) -> dict:
             raise InvalidInput("--min-upside applies to a growth run; this run is a value run")
         min_upside = None
 
-    # 1. the gate, by gate.py's own function
-    gate_in = gate_input(finalists, cases, ns.hurdle, ns.floor, style, min_upside)
+    # 1. the selection record: the ranking that chose these finalists, and the evidence behind it
+    selection_in = read_selection(run_dir)
+    rows = {str(r.get("ticker")): r for r in selection_in["candidates"] if isinstance(r, dict)}
+    symbols = [s for s, _ in finalists]
+    check_selection(run_dir, symbols, rows)
+
+    # 2. the gate, by gate.py's own function
+    gate_in = gate_input(finalists, cases, ns.hurdle, ns.floor, style, min_upside, ns.label_policy)
     try:
         gate_out = json.loads(json.dumps(_load(_HERE / "gate.py").run_gate(gate_in)))
     except (ValueError, TypeError, KeyError, AttributeError) as exc:
         raise InvalidInput(f"gate.py rejected the finalists: {exc}") from exc
-    symbols = [s for s, _ in finalists]
     passed = [r["symbol"] for r in gate_out["results"] if r["verdict"] in PASSING]
     failed = [r["symbol"] for r in gate_out["results"] if r["verdict"] not in PASSING]
 
@@ -264,6 +411,8 @@ def run(args: list[str]) -> dict:
     # 3. industries, candidates, funnel
     industries: list[dict] = []
     for path in sorted((run_dir / "industries").glob("*.json")):
+        if path.name.startswith("canonical-"):  # the run's merged evidence: read by the roles, not a page section
+            continue
         data = _read(path)
         if not isinstance(data, list):
             flags.append({"code": "INDUSTRY_FILE_SKIPPED", "message": f"industries/{path.name} is not a JSON list of industry objects; it is not on the page"})
@@ -323,7 +472,13 @@ def run(args: list[str]) -> dict:
     if line:
         notes.append(line)
 
-    pick = {"as_of": as_of, "profile": style if run_file.is_file() else notes_in.get("profile"), "gate": gate_out, "funnel": funnel, "themes": themes, "industries": industries,
+    for result in gate_out["results"]:
+        for label in result.get("unsupported_labels") or []:
+            notes.append(f"{result['symbol']}: the scenario '{label['name']}' is marked a {label['label']} but {label['why']}, "
+                         f"so it was judged like any other scenario.")
+
+    pick = {"as_of": as_of, "profile": style if run_file.is_file() else notes_in.get("profile"), "gate": gate_out, "funnel": funnel,
+            "themes": themes, "industries": industries, "selection": selection_in,
             "candidates": candidates, "picks": picks, "missing_roles": list(notes_in.get("missing_roles") or []), "notes": notes}
 
     # 4. the page, by render_pick.py's own build (it validates pick.json); nothing is written before it accepts

@@ -49,6 +49,7 @@ from __future__ import annotations
 import json
 import re
 import shlex
+import shutil
 import subprocess
 import sys
 import threading
@@ -79,6 +80,11 @@ SCRIPTS: dict[str, Path] = {
     "sentiment.py": SKILLS / "stock-screener" / "scripts" / "sentiment.py",
 }
 LEVELS = ("card", "deep")
+# The files a deep pack can take from the quick reader's card pack: they are the expensive common
+# artifacts, complete and current when the card was built earlier in the same run. Everything a
+# deep valuation needs beyond them (the 10-K Items past Item 1, the diffs, the forensic checks, the
+# extra releases and red-flag terms) is fetched as before.
+SEEDED_FILES = ("edgar.json", "earnings.json", "sentiment.json")
 RED_FLAG_TERMS = {
     "card": ("going concern", "material weakness", "restat", "related part"),
     "deep": ("going concern", "material weakness", "restat", "related part", "capitalized", "change in accounting"),
@@ -656,7 +662,64 @@ def _index(pack: dict, out_dir: Path, notes: dict[str, str]) -> str:
 # ── build ───────────────────────────────────────────────────────────────────
 
 
-def build(symbol: str, out_dir: Path, level: str = "card", workers: int = 4) -> dict:
+def _read_json(path: Path) -> Any:
+    try:
+        return json.loads(Path(path).read_text())
+    except (OSError, ValueError):
+        return None
+
+
+def _edgar_job(sym: str, data: dict, save_json: Callable[[str, Any, str | None], None]) -> None:
+    """The pack's first fetch: edgar.py, with a filing-index-only retry for a filer with no facts."""
+    obj, err = _call("edgar.py", [sym, "--years", "10", "--quarters", "12", "--form4", "5"])
+    if err and "SEC ticker list" in err:
+        raise InvalidInput(obj.get("error") if isinstance(obj, dict) and obj.get("error") else err)
+    if err:  # e.g. a foreign filer with no us-gaap facts: keep the filing index
+        fallback, err2 = _call("edgar.py", [sym, "--filings-only", "--form4", "5"])
+        if err2 and "SEC ticker list" in err2:
+            raise InvalidInput(err2)
+        data["edgar.json"] = fallback if not err2 else None
+        save_json("edgar.json", data["edgar.json"], f"{err}{'; filing index only' if not err2 else ''}")
+    else:
+        data["edgar.json"] = obj
+        save_json("edgar.json", obj)
+
+
+def seed_files(card_dir: Path, out_dir: Path) -> set[str]:
+    """Copy the card pack's complete common files into a deep pack's folder; returns their names.
+
+    Only files the card pack actually has are copied, and only the ones ``SEEDED_FILES`` names
+    (plus the release texts, which belong to ``earnings.json``). A file the card pack lacks is not
+    invented: the deep build fetches it.
+    """
+    copied: set[str] = set()
+    card = Path(card_dir)
+    if not card.is_dir():
+        return copied
+    for name in SEEDED_FILES:
+        src = card / name
+        if not src.is_file():
+            continue
+        if name == "edgar.json":
+            # the pack writes edgar.json even when the SEC answered with the filing index alone:
+            # that is not the financials a deep valuation needs, so it is fetched again
+            body = _read_json(src)
+            if not isinstance(body, dict) or not body.get("annual"):
+                continue
+        dest = out_dir / name
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(src, dest)
+        copied.add(name)
+    if "earnings.json" in copied:
+        for src in sorted((card / "releases").glob("*.txt")):
+            dest = out_dir / "releases" / src.name
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(src, dest)
+            copied.add(f"releases/{src.name}")
+    return copied
+
+
+def build(symbol: str, out_dir: Path, level: str = "card", workers: int = 4, seed: Path | None = None) -> dict:
     """Build the research pack for ``symbol`` into ``out_dir`` and return ``pack.json``'s content:
 
     {"symbol", "requested", "as_of", "level", "dir", "index": "<out_dir>/INDEX.md",
@@ -712,20 +775,24 @@ def build(symbol: str, out_dir: Path, level: str = "card", workers: int = 4) -> 
         data[name] = None if err else obj
         save_json(name, obj, err)
 
-    # 1. edgar.py alone: it validates the ticker and fills the cache the others read.
+    seeded = seed_files(seed, out_dir) if seed else set()
+
+    def reused(name: str) -> bool:
+        if name not in seeded:
+            return False
+        write_exists = (out_dir / name).is_file()
+        if write_exists:
+            files[name] = {"path": str(out_dir / name), "ok": True, "seeded": True}
+            written.add(name)
+        return write_exists
+
+    # 1. edgar.py alone: it validates the ticker and fills the cache the others read. A complete
+    # edgar.json from the card pack is that same fetch, made a few minutes earlier in this run.
     try:
-        obj, err = _call("edgar.py", [sym, "--years", "10", "--quarters", "12", "--form4", "5"])
-        if err and "SEC ticker list" in err:
-            raise InvalidInput(obj.get("error") if isinstance(obj, dict) and obj.get("error") else err)
-        if err:  # e.g. a foreign filer with no us-gaap facts: keep the filing index
-            fallback, err2 = _call("edgar.py", [sym, "--filings-only", "--form4", "5"])
-            if err2 and "SEC ticker list" in err2:
-                raise InvalidInput(err2)
-            data["edgar.json"] = fallback if not err2 else None
-            save_json("edgar.json", data["edgar.json"], f"{err}{'; filing index only' if not err2 else ''}")
+        if reused("edgar.json"):
+            data["edgar.json"] = _read_json(out_dir / "edgar.json")
         else:
-            data["edgar.json"] = obj
-            save_json("edgar.json", obj)
+            _edgar_job(sym, data, save_json)
     except _Stop as stop:
         raise _config_error(stop) from None
 
@@ -745,6 +812,8 @@ def build(symbol: str, out_dir: Path, level: str = "card", workers: int = 4) -> 
         save_json("intrinsic.json", res, err)
 
     def earnings_job() -> None:
+        if reused("earnings.json"):
+            return
         args = [sym, "--last", "12", "--max-chars", "40000"] if deep else [sym, "--last", "8"]
         obj, err = _call("earnings.py", args)
         if err:
@@ -823,6 +892,8 @@ def build(symbol: str, out_dir: Path, level: str = "card", workers: int = 4) -> 
 
     def yahoo_job() -> None:  # one Yahoo script at a time: four at once draws HTTP 429
         for name, script in (("fundamentals.json", "fundamentals.py"), ("inputs.json", "inputs.py"), ("sentiment.json", "sentiment.py")):
+            if reused(name):
+                continue
             obj, err = _yahoo_call(script, [sym])
             data[name] = None if err else obj
             save_json(name, obj, err)

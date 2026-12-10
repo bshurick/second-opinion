@@ -15,7 +15,8 @@ Turns a deep-picker run into one self-contained HTML page for the Artifact tool.
      "candidates": [{"ticker", "name", "industry", "origin": "industry"|"theme"|"screen"|"both", "held", "themes": [...],
                      "scores": {"quality", "direction", "tailwind", "value"} (1-5; "upside" in place of "value" in a growth run),
                      "reasons": {...}, "missing", "bad_pick", "health", "finalist"}],
-     "picks": {"SYMBOL": {"thesis", "bad_pick"}}, "missing_roles": [...], "notes": [...]}
+     "picks": {"SYMBOL": {"thesis", "bad_pick"}}, "missing_roles": [...], "notes": [...],
+     "selection": <pick_select.py's record>}
 
 A growth run (``profile`` exactly "growth" and the gate output's ``profile`` "growth", carrying
 ``min_upside`` and per-result ``best``/``best_multiple``; a growth ``profile`` over a value gate renders
@@ -30,8 +31,12 @@ thesis, what would make it a bad pick, and a link to its deep valuation; a plain
 card otherwise), Near misses (each fail with its reasons), Funnel, Themes (only when there are
 any: each theme with its crowding, why now, prospects and dated evidence), Industry map (grouped favored,
 contrarian, neutral, unfavored; rows open to growth, sentiment and dated evidence), Candidates
-(highest total first; rows open to the reasons), Flags. Prints {"out", "title", "picks",
-"near_misses", "themes", "industries", "candidates", "flags"}. Exit 2 on a missing gate, an unknown industry
+(in the selection record's order — the finalists by their recorded rank, then the rest by the
+record's mechanical rank; a finalist shows its place as #N and each row shows why it was or was not
+chosen; rows open to the reasons), Flags. The order is never a sum of the scores: the record is the
+ranking that chose the finalists. Prints {"out", "title", "picks",
+"near_misses", "themes", "industries", "candidates", "flags"}. Exit 2 on a missing gate or selection record, a candidate the record does not hold, an included
+row with no candidate, an unknown industry
 verdict, a theme without a name or with an unknown crowding, a score outside 1-5, an evidence claim without a source or date, a picks entry that is
 not a passing gate result, a funnel entry without a numeric count, a page link that is not https,
 or any list holding something other than objects. Every figure comes from the scripts; nothing is fetched at runtime.
@@ -76,6 +81,7 @@ BODY = """
 .src{color:var(--muted);font-size:12px}
 .lg.crowded{color:var(--warn)}.lg.overlooked{color:var(--s1)}.lg.mixed{color:var(--muted)}
 .row .sc{display:flex;gap:8px;font-size:12px;color:var(--muted);font-variant-numeric:tabular-nums}.row .sc b{color:var(--ink);min-width:20px;text-align:right}
+.row .rk{color:var(--muted);font-size:12px;font-variant-numeric:tabular-nums;min-width:22px}
 </style>
 <h1 id="h1">Deep picks</h1>
 <p class="sub" id="sub"></p>
@@ -85,7 +91,7 @@ BODY = """
 <section class="card" id="funnel-card"><h2>Funnel</h2><p class="sub">How many companies were left after each stage of the search.</p><div id="funnel"></div></section>
 <section class="card" id="theme-card" hidden><h2>Themes</h2><p class="sub">What the theme scout found poised for fast growth now, how crowded each theme already is, and the prospects it added to the pool.</p><div id="themes"></div></section>
 <section class="card" id="ind-card"><h2>Industry map</h2><p class="sub">Each industry the scan covered, grouped by its verdict, with its biggest companies, its prospects (chosen on trajectory, cash, price and coverage, not size) and the dated evidence behind the call.</p><div id="ind"></div></section>
-<section class="card" id="cand-card"><h2>Candidates</h2><p class="sub">Every company in the merged pool, scored 1 to 5 on business quality (Q), direction (D), industry tailwind (T) and price against value (V).</p><div id="cand"></div></section>
+<section class="card" id="cand-card"><h2>Candidates</h2><p class="sub">Every company in the merged pool, scored 1 to 5 on business quality (Q), direction (D), industry tailwind (T) and price against value (V), in the order the selection recorded.</p><div id="cand"></div></section>
 <section data-help="none"><h2>Flags</h2>""" + page.FLAGS_INTRO + """<ul class="flags" id="flags"></ul></section>
 <p class="note">Industry verdicts and candidate scores are judgement backed by dated evidence, not forecasts. A pick passed a downside test on stated assumptions; it is not a recommendation. General information at the stated assumptions, not financial, tax, or legal advice.</p>
 """
@@ -144,15 +150,19 @@ SCRIPT = r"""
   F.help(g('ind-card'), {lead: 'The industry scan’s call on each industry, from dated growth forecasts, cycle position, pricing power, policy, structural threats, sentiment and valuation against its own history. Contrarian industries are out of favour while their fundamentals improve.'});
 
   const label = {quality: 'Quality', direction: 'Direction', tailwind: 'Tailwind', value: 'Value', upside: 'Upside'};
-  const cands = (D.candidates || []).map(c => ({...c, total: SCORES.reduce((a, k) => a + (c.scores[k] || 0), 0)})).sort((a, b) => b.total - a.total || (b.finalist - a.finalist));
-  g('cand').innerHTML = cands.map(c => `<details class="row"><summary><span class="n">${esc(c.ticker)}${c.finalist ? ' ★' : ''}</span><span class="m">${esc(c.industry)} · found by ${esc(c.origin)}${(c.themes || []).length ? ` · theme: ${esc(c.themes.join(', '))}` : ''}${c.held ? ' · held' : ''}</span>
+  // The order is the server's: it is the order the selection recorded, never a sum of the scores.
+  const norm = t => String(t || '').trim().toUpperCase().replace(/\./g, '-');
+  const pickRow = Object.fromEntries((((D.selection || {}).candidates) || []).map(r => [norm(r.ticker), r]));
+  const cands = (D.candidates || []).map(c => ({...c, total: SCORES.reduce((a, k) => a + (c.scores[k] || 0), 0)}));
+  g('cand').innerHTML = cands.map(c => { const row = pickRow[norm(c.ticker)] || {}; return `<details class="row"><summary><span class="n">${esc(c.ticker)}${c.finalist ? ' ★' : ''}</span><span class="rk">${row.included && row.rank ? '#' + row.rank : ''}</span><span class="m">${esc(c.industry)} · found by ${esc(c.origin)}${(c.themes || []).length ? ` · theme: ${esc(c.themes.join(', '))}` : ''}${c.held ? ' · held' : ''}</span>
       <span class="sc">${SCORES.map(k => `<span title="${label[k]}">${label[k][0]}${c.scores[k]}</span>`).join('')}<b>${c.total}</b></span></summary>
       <ul>${SCORES.map(k => `<li><b>${label[k]} ${c.scores[k]}/5:</b> ${esc((c.reasons || {})[k] || '—')}</li>`).join('')}</ul>
       <div class="d"><b>What the market may be missing:</b> ${esc(c.missing || '—')}</div><div class="d"><b>What would make this a bad pick:</b> ${esc(c.bad_pick || '—')}</div>
-      <div class="d muted">Health check: ${esc(c.health || '—')}</div></details>`).join('');
-  if (growth) g('cand-card').querySelector('.sub').textContent = 'Every company in the merged pool, scored 1 to 5 on business quality (Q), direction (D), industry tailwind (T) and upside to the best case (U).';
-  F.help(g('cand-card'), {lead: growth ? 'Every company in the merged pool, highest total first. Each score runs 1 to 5 and comes from a quick read of the filings and dated news: Q quality of the business, D direction (improving or worsening), T industry tailwind, U upside to the best case. ★ marks a finalist. Open a row for the reasons.'
-    : 'Every company in the merged pool, highest total first. Each score runs 1 to 5 and comes from a quick read of the filings and dated news: Q quality of the business, D direction (improving or worsening), T industry tailwind, V price against value. ★ marks a finalist. Open a row for the reasons.'});
+      <div class="d"><b>Selection:</b> ${esc(row.reason || '—')}</div>
+      <div class="d muted">Health check: ${esc(c.health || '—')}</div></details>`; }).join('');
+  if (growth) g('cand-card').querySelector('.sub').textContent = 'Every company in the merged pool, scored 1 to 5 on business quality (Q), direction (D), industry tailwind (T) and upside to the best case (U), in the order the selection recorded.';
+  F.help(g('cand-card'), {lead: growth ? 'Every company in the merged pool, in the order the selection recorded. Each score runs 1 to 5 and comes from a quick read of the filings and dated news: Q quality of the business, D direction (improving or worsening), T industry tailwind, U upside to the best case. ★ marks a finalist. Open a row for the reasons.'
+    : 'Every company in the merged pool, in the order the selection recorded (the coordinator\'s ranking, saved in selection.json), not by the sum of the scores. Each score runs 1 to 5 and comes from a quick read of the filings and dated news: Q quality of the business, D direction (improving or worsening), T industry tailwind, V price against value. ★ marks a finalist and #N its place in that ranking. Open a row for the reasons and why it was or was not chosen.'});
 
   const flags = [...(D.missing_roles || []).map(r => ({code: 'RESEARCH_MISSING', message: `The ${r} did not complete, so its findings are absent.`})), ...(D.notes || []).map(n => ({code: 'NOTE', message: n}))];
   g('flags').innerHTML = flags.length ? flags.map(f => `<li><b>${esc(f.code)}</b>${esc(f.message)}</li>`).join('') : '<li class="muted">None</li>';
@@ -163,6 +173,11 @@ SCRIPT = r"""
 class _Parser(argparse.ArgumentParser):
     def error(self, message: str) -> None:  # type: ignore[override]
         raise InvalidInput(f"render_pick.py: {message}")
+
+
+def _match(ticker: object) -> str:
+    """A ticker in the dash form the pool, the cards and the selection record share (BRK-B)."""
+    return str(ticker or "").strip().upper().replace(".", "-")
 
 
 def _list_of_dicts(v: object, what: str) -> list:
@@ -218,6 +233,20 @@ def _validate(data: dict) -> None:
             v = c["scores"].get(k)
             if isinstance(v, bool) or not isinstance(v, int) or not 1 <= v <= 5:
                 raise InvalidInput(f"candidate {c.get('ticker', '?')}: score {k} must be a whole number from 1 to 5")
+    sel = data.get("selection")
+    if not isinstance(sel, dict) or sel.get("version") != 1 or not isinstance(sel.get("candidates"), list):
+        raise InvalidInput("selection (pick_select.py's record) is required, so the page shows the order that chose the finalists")
+    recorded: dict[str, dict] = {}
+    for row in sel["candidates"]:
+        if not isinstance(row, dict) or not row.get("ticker"):
+            raise InvalidInput("every selection row needs a ticker")
+        recorded[_match(row["ticker"])] = row
+    carded = {_match(c.get("ticker")) for c in _list_of_dicts(data.get("candidates"), "candidates")}
+    for missing in sorted(carded - set(recorded)):
+        raise InvalidInput(f"candidate {missing} is not in the selection record")
+    for ticker, row in recorded.items():
+        if row.get("included") and ticker not in carded:
+            raise InvalidInput(f"selection includes {ticker}, which is not among the candidates")
     picks = data.get("picks") or {}
     if not isinstance(picks, dict) or not all(isinstance(v, dict) for v in picks.values()):
         raise InvalidInput("picks must map each symbol to {thesis, bad_pick}")
@@ -227,8 +256,20 @@ def _validate(data: dict) -> None:
             raise InvalidInput(f"picks has {sym}, which did not pass the gate")
 
 
+def ordered(data: dict) -> list[dict]:
+    """Candidates in the selection record's order: included by rank, then the rest by mechanical rank."""
+    rows = {_match(r["ticker"]): r for r in data["selection"]["candidates"] if isinstance(r, dict)}
+    def key(c: dict) -> tuple[int, int, str]:
+        row = rows.get(_match(c.get("ticker")), {})
+        if row.get("included"):
+            return (0, row.get("rank") if isinstance(row.get("rank"), int) else 10 ** 6, str(c.get("ticker")))
+        return (1, row.get("mechanical_rank") if isinstance(row.get("mechanical_rank"), int) else 10 ** 6, str(c.get("ticker")))
+    return sorted(data.get("candidates") or [], key=key)
+
+
 def build(data: dict) -> tuple[str, str, dict]:
     _validate(data)
+    data = {**data, "candidates": ordered(data)}
     title = "Deep Growth Picks" if _is_growth(data) else "Deep Picks"
     markup = page.render(title, data, BODY, SCRIPT)
     res = data["gate"]["results"]

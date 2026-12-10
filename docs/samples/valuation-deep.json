@@ -6,6 +6,7 @@
   "symbol": "ACME",
   "price": 20.0,
   "horizon": 5,
+  "central": "Base",
   "scenarios": [
    {
     "name": "Base",
@@ -15,6 +16,7 @@
     ],
     "stress": false,
     "reference": false,
+    "risk_ids": [],
     "enterprise_value": 1630.14,
     "equity_value": 1430.14,
     "value_per_share": 14.3,
@@ -218,6 +220,7 @@
     ],
     "stress": false,
     "reference": false,
+    "risk_ids": [],
     "enterprise_value": 680.07,
     "equity_value": 480.07,
     "value_per_share": 4.8,
@@ -461,11 +464,13 @@
    "field": "margin_shift",
    "value": 0.0417
   },
+  "input_digest": "sha256:2fd4c6ff3f86f8a2b49a43b157f9607ae6cc4f693e8e8a8c240319728acd5329",
   "returns_input": {
    "mode": "paths",
    "price": 20.0,
    "horizon": 5,
    "hurdle": 0.1,
+   "model_digest": "sha256:2fd4c6ff3f86f8a2b49a43b157f9607ae6cc4f693e8e8a8c240319728acd5329",
    "scenarios": [
     {
      "name": "Base",
@@ -500,6 +505,7 @@
   "price": 20.0,
   "horizon": 5,
   "hurdle": 0.1,
+  "model_digest": "sha256:2fd4c6ff3f86f8a2b49a43b157f9607ae6cc4f693e8e8a8c240319728acd5329",
   "scenarios": [
    {
     "name": "Base",

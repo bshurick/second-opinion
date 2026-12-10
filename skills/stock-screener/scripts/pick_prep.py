@@ -187,7 +187,9 @@ def screen_plan(profile: str, held: list[str]) -> list[tuple[str, list[str]]]:
     return plan
 
 
-def _screen(name: str, args: list[str], folder: Path) -> dict:
+def _screen(name: str, args: list[str], folder: Path, snapshot_path: Path | None = None) -> dict:
+    if snapshot_path is not None:
+        args = [*args, "--snapshot", str(snapshot_path)]
     try:
         rc, data = run_screen(name, args)
     except Exception as exc:  # noqa: BLE001 — a screen that fails is reported, not raised
@@ -247,7 +249,7 @@ def run(args: list[str], today: dt.date | None = None) -> dict:
         # screens at once came back rate-limited (PRICING_INCOMPLETE). The first also fills the
         # EDGAR frames cache the others read.
         for name, screen_args in plan:
-            screens[name] = _screen(name, screen_args, run_dir / "screen")
+            screens[name] = _screen(name, screen_args, run_dir / "screen", run_dir / "screen" / "prices.json")
         snapshot = snapshot_job.result()
 
     (run_dir / "context" / "macro.json").write_text(json.dumps(snapshot, indent=2) + "\n")

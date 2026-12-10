@@ -3,17 +3,26 @@
 
     python gate.py < gate.json
 
-Input: {"hurdle": 0.10, "floor": 0.0, "finalists": [{"symbol", "price", "page",
-"model": <valuation model.py output>, "returns": <valuation returns.py output>}]}.
+Input: {"hurdle": 0.10, "floor": 0.0, "label_policy"?: "strict"|"legacy", "finalists": [{"symbol",
+"price", "page", "model": <valuation model.py output>, "returns": <valuation returns.py output>}]}.
 
 Rule B. Each finalist's scenarios are matched to their returns by name. It passes when every
 gated scenario's annual return is at least ``floor`` (default 0: no gated scenario loses money over
-the horizon, dividends included) and the central scenario (the first in ``model.scenarios``) earns
-at least ``hurdle`` (default 10%). A gated scenario with no return (unmatched or null) fails. A
-scenario marked ``"stress": true`` in ``model.scenarios`` (the compound "several risks at once"
-test) is not gated: it is reported as ``stress`` and named in ``reasons`` when it loses money, so the
-worst case judged is the severest single story. A finalist that passes while every gated
-scenario's value sits above the price is ``pass_flagged``: a downside case may be missing.
+the horizon, dividends included) and the central scenario earns at least ``hurdle`` (default 10%).
+The central scenario is the one the model names (``model.central``), else the first. A gated
+scenario with no return (unmatched or null) fails. A scenario marked ``"stress": true`` in
+``model.scenarios`` (the compound "several risks at once" test) is not gated: it is reported as
+``stress`` and named in ``reasons`` when it loses money, so the worst case judged is the severest
+single story. A finalist that passes while every gated scenario's value sits above the price is
+``pass_flagged``: a downside case may be missing.
+
+Labels. ``"label_policy"`` (``"strict"`` by default, or ``"legacy"``) decides how much a stress or
+reference label is worth. In strict mode the model must carry the evidence for the label: the stress
+test names at least two distinct risks in its ``risk_ids``, and a reference is worth the price within
+``PRICE_TOLERANCE`` (it is the scenario the price implies). A label without its evidence is ignored —
+the scenario is gated like any other, so carrying the label can never make a verdict look better —
+and named in each result's ``unsupported_labels`` ([{"name", "label", "why"}]). ``legacy`` trusts
+the labels as written. A label on the central scenario is ignored either way.
 
 Growth profile. ``"profile": "growth"`` (default ``"value"``) swaps the rule: ``hurdle`` and ``floor``
 are rejected (exit 2) and ``min_upside`` (default 2.0, must be above 1) applies. The horizon is the
@@ -44,7 +53,8 @@ Output: {"hurdle", "floor", "results": [{"symbol", "price", "verdict": "pass"|"p
 "fail", "value_range": [lowest, highest scenario value per share, the stress test included],
 "central": {"name", "irr", "value_per_share"}, "worst": {...} (the lowest-return gated scenario),
 "stress": {...} or null, "checks": {"worst_ok",
-"central_ok", "all_above_price"}, "reasons": [str], "page", "implied"}], "counts": {"pass",
+"central_ok", "all_above_price"}, "reasons": [str], "page", "implied",
+"unsupported_labels": [{"name", "label", "why"}]}], "counts": {"pass",
 "pass_flagged", "fail"}}. Results run pass, pass_flagged, fail, each by central return, highest
 first. Exit 2 with {"error"} on invalid input.
 """
@@ -58,7 +68,9 @@ from pathlib import Path
 
 _HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(_HERE))
+sys.path.insert(0, str(_HERE.parents[2] / "lib"))
 import growth  # noqa: E402
+from second_opinion import scenarios  # noqa: E402
 
 ORDER = {"pass": 0, "pass_flagged": 1, "fail": 2}
 PRICE_TOLERANCE = 0.01  # a finalist's price and the price its returns used may differ by rounding only
@@ -74,13 +86,12 @@ def _pct(v: float) -> str:
     return f"{abs(v) * 100:.1f}%"
 
 
-def _growth_result(f: dict, price: float, rows: list[dict], stress: dict | None, min_upside: float, horizon: object) -> dict:
+def _growth_result(f: dict, price: float, rows: list[dict], central: dict, stress: dict | None, min_upside: float, horizon: object) -> dict:
     """One finalist under the growth rule: best-case annual return vs the multiple wanted, central above price."""
     reasons = []
     known = [r for r in rows if r["irr"] is not None]
-    best = max(known, key=lambda r: r["irr"]) if known else None
-    worst = min(known, key=lambda r: r["irr"]) if known else None
-    central = rows[0]
+    best = scenarios.best(known, "irr")
+    worst = scenarios.worst(known, "irr")
     h_ok = isinstance(horizon, int) and not isinstance(horizon, bool) and horizon >= 1
     best_ok = False
     best_multiple = None
@@ -102,7 +113,8 @@ def _growth_result(f: dict, price: float, rows: list[dict], stress: dict | None,
     if best is not None and not best_value_ok:
         reasons.append(f"Best scenario '{best['name']}' has no value per share.")
     values_ok = [isinstance(r["value_per_share"], (int, float)) and not isinstance(r["value_per_share"], bool) for r in rows]
-    central_above = values_ok[0] and central["value_per_share"] > price
+    central_value_ok = isinstance(central["value_per_share"], (int, float)) and not isinstance(central["value_per_share"], bool)
+    central_above = central["name"] not in missing and central_value_ok and central["value_per_share"] > price
     all_above = all(ok and r["value_per_share"] > price for ok, r in zip(values_ok, rows))
     if not central_above:
         reasons.append(f"Central scenario '{central['name']}' is not worth more than the price.")
@@ -129,6 +141,9 @@ def run_gate(params: dict) -> dict:
     profile = params.get("profile", "value")
     if profile not in growth.PROFILES:
         raise ValueError("profile must be 'value' or 'growth'")
+    policy = params.get("label_policy", "strict")
+    if policy not in ("strict", "legacy"):
+        raise ValueError("label_policy must be 'strict' or 'legacy'")
     is_growth = profile == "growth"
     if is_growth:
         if "hurdle" in params or "floor" in params:
@@ -164,21 +179,23 @@ def run_gate(params: dict) -> dict:
         if not isinstance(scen, list) or not scen or not isinstance(rets, list):
             raise ValueError(f"{sym}: needs model.scenarios and returns.scenarios")
         irr_by = {r.get("name"): r.get("irr") for r in rets if isinstance(r, dict)}
-        all_rows = [{"name": s.get("name"), "irr": irr_by.get(s.get("name")), "value_per_share": s.get("value_per_share"),
-                     "_stress": s.get("stress") is True and i > 0, "_reference": s.get("reference") is True and i > 0}
-                    for i, s in enumerate(scen)]
-        for r in all_rows:
+        roles = scenarios.split(f["model"], price=price, strict=policy == "strict")
+
+        def _row(s: dict) -> dict:
+            return {"name": s.get("name"), "irr": irr_by.get(s.get("name")), "value_per_share": s.get("value_per_share")}
+
+        rows = [_row(s) for s in roles["gated"]]
+        stress = _row(roles["stress"]) if roles["stress"] else None
+        reference = [_row(s) for s in roles["reference"]]
+        central = next(r for r in rows if r["name"] == roles["central"]["name"])
+        for r in rows + ([stress] if stress else []) + reference:
             if not isinstance(r["irr"], (int, float)) or isinstance(r["irr"], bool) or not math.isfinite(r["irr"]):
                 r["irr"] = None  # never echo NaN or infinity back out
 
-        def _clean(r: dict) -> dict:
-            return {k: v for k, v in r.items() if not k.startswith("_")}
-        stress = next((_clean(r) for r in all_rows if r["_stress"] and not r["_reference"]), None)
-        reference = [_clean(r) for r in all_rows if r["_reference"]]
-        rows = [_clean(r) for r in all_rows if not r["_stress"] and not r["_reference"]]
         if is_growth:
-            res = _growth_result(f, price, rows, stress, min_upside, (f["model"]).get("horizon"))
+            res = _growth_result(f, price, rows, central, stress, min_upside, (f["model"]).get("horizon"))
             res["reference"] = reference
+            res["unsupported_labels"] = roles["unsupported"]
             results.append(res)
             continue
         reasons = []
@@ -189,8 +206,7 @@ def run_gate(params: dict) -> dict:
             verb = "loses" if stress["irr"] < 0 else "earns"
             reasons.append(f"Stress test '{stress['name']}' (several risks at once; not gated) {verb} {_pct(stress['irr'])} a year.")
         known = [r for r in rows if r["name"] not in missing]
-        central = rows[0]
-        worst = min(known, key=lambda r: r["irr"]) if known else None
+        worst = scenarios.worst(known, "irr")
         worst_ok = not missing and worst is not None and worst["irr"] >= floor
         central_ok = central["name"] not in missing and central["irr"] >= hurdle
         all_above = all(isinstance(r["value_per_share"], (int, float)) and r["value_per_share"] > price for r in rows)
@@ -212,7 +228,7 @@ def run_gate(params: dict) -> dict:
                         "central": central, "worst": worst, "stress": stress,
                         "checks": {"worst_ok": worst_ok, "central_ok": central_ok, "all_above_price": all_above},
                         "reasons": reasons, "page": f.get("page"), "implied": (f.get("model") or {}).get("implied"),
-                        "reference": reference})
+                        "reference": reference, "unsupported_labels": roles["unsupported"]})
     if is_growth:
         results.sort(key=lambda r: (ORDER[r["verdict"]], -(r["best"]["irr"] if r["best"] else -9)))
         counts = {k: sum(1 for r in results if r["verdict"] == k) for k in ORDER}

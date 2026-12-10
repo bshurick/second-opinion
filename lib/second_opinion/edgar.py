@@ -118,6 +118,21 @@ def _cached_json(url: str, name: str) -> Any:
 
 
 def _cached_bytes(url: str, name: str) -> bytes:
+    # An accession-addressed filing or exhibit body never changes: it is kept by its URL in the
+    # research store and fetched once ever, unlike the day-long cache everything else uses.
+    if "/Archives/edgar/data/" in url:
+        from second_opinion import research_store
+
+        store = research_store.Store()
+        body = store.get("filing", url)
+        if body is not None:
+            return body
+        raw = _fetch(url, user_agent())
+        try:
+            store.put("filing", url, raw, {"freshness": "immutable", "accession": url.split("/data/")[-1].split("/")[1]})
+        except OSError:
+            pass
+        return raw
     path = cache_dir() / name
     if path.is_file() and time.time() - path.stat().st_mtime < _DEFAULT_TTL:
         try:

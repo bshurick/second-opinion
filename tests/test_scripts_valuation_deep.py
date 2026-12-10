@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import io
 import json
+import re
 import sys
 from datetime import date, timedelta
 
@@ -1025,9 +1026,24 @@ def test_render_deep_needs_case_or_out(tmp_path, capsys) -> None:
 
 def test_one_stress_scenario_is_valued_and_echoed() -> None:
     m = load_script(MODEL).run_model(base_input(scenarios=[{"name": "Base"}, {"name": "Squeeze", "overrides": {"Core": {"margin": 0.10}}},
-                                                           {"name": "All at once", "stress": True, "overrides": {"Core": {"margin": 0.05}}}]))
+                                                           {"name": "All at once", "stress": True, "risk_ids": ["rates", "credit"],
+                                                            "overrides": {"Core": {"margin": 0.05}}}]))
     assert [s["stress"] for s in m["scenarios"]] == [False, False, True]
     assert m["scenarios"][2]["value_per_share"] < m["scenarios"][1]["value_per_share"]
+    assert m["scenarios"][2]["risk_ids"] == ["rates", "credit"] and m["scenarios"][0]["risk_ids"] == []
+
+
+@pytest.mark.parametrize("scenario, needle", [
+    ({"name": "Storm", "stress": True}, "the stress test needs risk_ids naming at least two distinct risks; 'Storm' names 0"),
+    ({"name": "Storm", "stress": True, "risk_ids": ["rates"]}, "the stress test needs risk_ids naming at least two distinct risks; 'Storm' names 1"),
+    ({"name": "Bear", "risk_ids": ["rates", "credit"]}, "'Bear' names 2 risks, so it is the compound case"),
+    ({"name": "Bear", "risk_ids": "rates"}, "risk_ids must be a list of distinct non-empty strings"),
+    ({"name": "Bear", "risk_ids": ["rates", "rates"]}, "risk_ids must be a list of distinct non-empty strings"),
+    ({"name": "Bear", "risk_ids": [""]}, "risk_ids must be a list of distinct non-empty strings"),
+])
+def test_risk_ids_rules(scenario, needle) -> None:
+    with pytest.raises(ValueError, match=re.escape(needle)):
+        load_script(MODEL).run_model(base_input(scenarios=[{"name": "Base"}, scenario]))
 
 
 @pytest.mark.parametrize("scenarios, needle", [
@@ -1043,7 +1059,52 @@ def test_stress_scenario_rules(scenarios, needle) -> None:
         load_script(MODEL).run_model(base_input(scenarios=scenarios))
 
 
+def test_a_single_named_risk_is_what_the_worst_case_carries() -> None:
+    m = load_script(MODEL).run_model(base_input(scenarios=[{"name": "Base"}, {"name": "Bear", "risk_ids": ["rates"]}]))
+    assert m["scenarios"][1]["risk_ids"] == ["rates"]
+
+
 def test_reference_scenario_is_valued_and_echoed() -> None:
     m = load_script(MODEL).run_model(base_input(scenarios=[{"name": "Base"}, {"name": "Price-implied", "reference": True,
                                                                                 "overrides": {"Core": {"margin": 0.30}}}]))
     assert [s["reference"] for s in m["scenarios"]] == [False, True]
+
+
+# --- The model declares its central scenario ---
+
+
+def test_the_central_scenario_is_declared_and_moved_first() -> None:
+    m = load_script(MODEL).run_model(base_input(
+        central="Steady",
+        scenarios=[{"name": "Boom", "overrides": {"Core": {"margin": 0.20}}},
+                   {"name": "Steady", "overrides": {}}]))
+    assert m["central"] == "Steady"
+    assert [s["name"] for s in m["scenarios"]] == ["Steady", "Boom"]
+    assert [s["name"] for s in m["returns_input"]["scenarios"]] == ["Steady", "Boom"]
+    assert m["implied"]["scenario"] == "Steady"
+
+
+def test_a_model_without_a_declared_central_keeps_the_first() -> None:
+    m = load_script(MODEL).run_model(base_input())
+    assert m["central"] == "Base" and m["scenarios"][0]["name"] == "Base"
+
+
+@pytest.mark.parametrize("central, needle", [
+    ("Nope", "central must name a scenario"),
+    ("Storm", "central case and cannot be the stress test"),
+    ("Implied", "cannot be a reference scenario"),
+])
+def test_a_bad_central_identity_is_rejected(central, needle) -> None:
+    with pytest.raises(ValueError, match=needle):
+        load_script(MODEL).run_model(base_input(central=central, scenarios=[
+            {"name": "Steady"}, {"name": "Storm", "stress": True, "risk_ids": ["rates", "credit"]},
+            {"name": "Implied", "reference": True}]))
+
+
+def test_a_non_central_scenario_may_be_the_stress_test() -> None:
+    # The rule follows the declared central scenario, not position 0.
+    m = load_script(MODEL).run_model(base_input(central="Steady", scenarios=[
+        {"name": "Storm", "stress": True, "risk_ids": ["rates", "credit"], "overrides": {"Core": {"margin": 0.05}}},
+        {"name": "Steady"}]))
+    assert m["central"] == "Steady" and [s["name"] for s in m["scenarios"]] == ["Steady", "Storm"]
+    assert [s["stress"] for s in m["scenarios"]] == [False, True]

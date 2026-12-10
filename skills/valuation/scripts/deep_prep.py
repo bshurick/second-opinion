@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Usage: deep_prep.py SYMBOL --case DIR [--plan valuation|valuation-picker] [--industry FILE ...]
+                       [--card CARDS/<TICKER>]
 
 Everything a deep valuation needs before its research subagents start, in one call:
 
@@ -9,6 +10,11 @@ Everything a deep valuation needs before its research subagents start, in one ca
   forensic checks, and ``INDEX.md`` naming every file and the resolved script commands);
 - copies each ``--industry`` file (the deep picker's industry object and notes) to
   ``baseline/picker-industry-<name>`` and lists it in ``INDEX.md``;
+- with ``--card``, seeds the pack from the finalist's card pack: its complete ``edgar.json``,
+  ``earnings.json``, releases and ``sentiment.json`` are copied in rather than fetched again in the
+  same run, and the scored card and its notes land in ``baseline/card.json`` and ``baseline/card.md``
+  as dated evidence the roles read (a score is not valuation evidence: the roles re-check it).
+  Everything a deep valuation needs beyond them is fetched as before;
 - starts ``budget.json`` on the plan (default ``valuation``; ``budget.py`` holds the caps). A
   budget.json already there is kept with what it has used, flagged BUDGET_KEPT;
 - writes ``model.skeleton.json``, a ``model.py`` input with the mechanical fields filled.
@@ -188,6 +194,33 @@ def skeleton(symbol: str, summary: dict, inputs: dict, edgar_out: dict, fundamen
     return model, empty
 
 
+def _copy_card(card_dir: Path | None, baseline: Path, index: Path) -> bool:
+    """Copy the finalist's scored card and notes into the baseline, and list them in the index.
+
+    The card is what the quick reader concluded from the same pack: dated evidence for the roles,
+    not a valuation figure. A card pack without a scored card seeds the files and nothing else.
+    """
+    if card_dir is None:
+        return False
+    card, notes = card_dir.parent / f"{card_dir.name}.json", card_dir.parent / f"{card_dir.name}.md"
+    copied = []
+    for src, dest in ((card, baseline / "card.json"), (notes, baseline / "card.md")):
+        if not src.is_file():
+            continue
+        dest.write_text(src.read_text(encoding="utf-8"), encoding="utf-8")
+        copied.append((dest.name, "the quick reader's scored card" if dest.suffix == ".json" else "the quick reader's notes"))
+    if not copied:
+        return False
+    lines = [f"- `card.{ext}` — {what}; a quick reader's judgement from this same pack, dated evidence only (not a valuation figure)."
+             for ext, what in ((n.split(".")[-1], w) for n, w in copied)]
+    try:
+        existing = index.read_text(encoding="utf-8") if index.is_file() else ""
+    except OSError:
+        existing = ""
+    index.write_text(existing.rstrip("\n") + "\n\n## Seeded from the card\n\n" + "\n".join(lines) + "\n", encoding="utf-8")
+    return True
+
+
 def main(argv: list[str] | None = None) -> int:
     def go(args: list[str]) -> dict:
         p = _Parser(prog="deep_prep.py", add_help=False)
@@ -195,6 +228,7 @@ def main(argv: list[str] | None = None) -> int:
         p.add_argument("--case", required=True)
         p.add_argument("--plan", default="valuation")
         p.add_argument("--industry", action="append", default=[])
+        p.add_argument("--card")
         ns = p.parse_args(args)
         symbol = pack.canonical_symbol(ns.symbol)  # BRK.B -> BRK-B, the form the SEC list and Yahoo use
         if ns.plan not in PLANS:
@@ -208,7 +242,8 @@ def main(argv: list[str] | None = None) -> int:
         for sub in FOLDERS:
             (case / sub).mkdir(parents=True, exist_ok=True)
 
-        built = pack.build(symbol, baseline, level="deep")  # InvalidInput (2) and ConfigError (4) pass through
+        card_seed = Path(ns.card).expanduser() if getattr(ns, "card", None) else None
+        built = pack.build(symbol, baseline, level="deep", seed=card_seed)  # InvalidInput (2) and ConfigError (4) pass through
         summary, missing = built.get("summary") or {}, list(built.get("missing") or [])
         if "edgar.json" in missing and not (baseline / "edgar.json").is_file():
             # Not even the filing index came back: every research role would start from an empty pack.
@@ -225,6 +260,7 @@ def main(argv: list[str] | None = None) -> int:
             shutil.copyfile(f, baseline / name)
             copied.append(name)
         index = baseline / "INDEX.md"
+        _copy_card(card_seed, baseline, index)
         if copied:
             lines = ["", "## From the deep picker", "", "The finalist's industry object and notes. Take the sector outlook from them and spend searches on the company.", ""]
             lines += [f"- `{name}`" for name in copied]

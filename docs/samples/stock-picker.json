@@ -35,7 +35,8 @@
      "field": "margin_shift",
      "value": -0.01
     },
-    "reference": []
+    "reference": [],
+    "unsupported_labels": []
    },
    {
     "symbol": "ABOVE",
@@ -69,7 +70,8 @@
      "field": "margin_shift",
      "value": -0.01
     },
-    "reference": []
+    "reference": [],
+    "unsupported_labels": []
    },
    {
     "symbol": "LOSS",
@@ -103,7 +105,8 @@
      "field": "margin_shift",
      "value": -0.01
     },
-    "reference": []
+    "reference": [],
+    "unsupported_labels": []
    }
   ],
   "counts": {
@@ -293,5 +296,46 @@
  "missing_roles": [],
  "notes": [
   "Sample built from invented figures."
- ]
+ ],
+ "selection": {
+  "version": 1,
+  "as_of": "2026-10-05",
+  "profile": "value",
+  "policy": {
+   "rank": "coordinator",
+   "mechanical": "price-first",
+   "rubric": "quick-read-v1"
+  },
+  "candidates": [
+   {
+    "ticker": "SAFE",
+    "mechanical_rank": 1,
+    "included": true,
+    "rank": 1,
+    "reason": "a finalist, in the coordinator's order"
+   },
+   {
+    "ticker": "ABOVE",
+    "mechanical_rank": 2,
+    "included": true,
+    "rank": 2,
+    "reason": "a finalist, in the coordinator's order"
+   },
+   {
+    "ticker": "LOSS",
+    "mechanical_rank": 3,
+    "included": true,
+    "rank": 3,
+    "reason": "a finalist, in the coordinator's order"
+   },
+   {
+    "ticker": "OTHER",
+    "mechanical_rank": 4,
+    "included": false,
+    "rank": null,
+    "reason": "not a finalist: its price score is 3"
+   }
+  ],
+  "checks": []
+ }
 }

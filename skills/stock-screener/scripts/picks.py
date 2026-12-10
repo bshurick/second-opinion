@@ -106,7 +106,7 @@ sys.path.insert(0, str(_HERE.parents[2] / "lib"))
 sys.path.insert(0, str(_HERE))
 
 import track_math  # noqa: E402
-from second_opinion import brokerage, edgar, ledger, market, output, settings  # noqa: E402
+from second_opinion import brokerage, edgar, ledger, market, output, scenarios, settings  # noqa: E402
 from second_opinion.errors import ApiError, ConfigError, InvalidInput  # noqa: E402
 
 PICKS_FILE = "picks.json"
@@ -220,14 +220,22 @@ def level_crossing(pick: dict, baseline: dict, price: float, min_upside: float |
 
 
 def worst_case(baseline: dict) -> tuple[float, float] | None:
-    """(worst, central) values per share of a deep baseline: worst is the lowest among the central
-    scenario and those that are neither a stress test nor a reference. None without a model."""
-    scen = (baseline.get("model") or {}).get("scenarios") or []
-    vals = [s["value_per_share"] for i, s in enumerate(scen)
-            if isinstance(s.get("value_per_share"), (int, float)) and (i == 0 or not (s.get("stress") or s.get("reference")))]
-    if not vals or not isinstance(scen[0].get("value_per_share"), (int, float)):
+    """(worst, central) values per share of a deep baseline: the lowest among the scenarios the gate
+    judges (all of them but the compound stress test and the reference scenarios) and the central
+    one. None without a model that names a central scenario with a value."""
+    try:
+        roles = scenarios.split(baseline.get("model") or {}, strict=False)
+    except ValueError:
         return None
-    return float(min(vals)), float(scen[0]["value_per_share"])
+    worst = scenarios.worst(roles["gated"])
+    central = roles["central"].get("value_per_share")
+    if worst is None or not _is_share_value(central):
+        return None
+    return float(worst["value_per_share"]), float(central)
+
+
+def _is_share_value(v: object) -> bool:
+    return isinstance(v, (int, float)) and not isinstance(v, bool)
 
 
 def _watchlist():

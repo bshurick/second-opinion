@@ -506,7 +506,10 @@ def test_growth_best_and_upside_exclude_the_stress_test() -> None:
     m["returns_input"]["scenarios"].append({"name": "Squeeze", "distributions_per_share": [0, 0, 0, 0], "exit_value_per_share": 900.0})
     lv = TM.price_levels(m, "growth", 2.0)
     assert lv["best"] == 400.0 and lv["upside"] == round(300 / 2.0, 2)     # Bull, as the gate sees it
-    assert TM.price_levels(m)["best"] == 600.0                               # value levels as before
+    # The value profile reports the same best: one definition of the roles for every reader, and
+    # the stress test is never the best or the worst (the gate does not judge it either).
+    assert TM.price_levels(m)["best"] == 400.0
+    assert TM.price_levels(m)["worst"] == 100.0
 
 
 def test_price_levels_leave_out_a_reference_scenario() -> None:

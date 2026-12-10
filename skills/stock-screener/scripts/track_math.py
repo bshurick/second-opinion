@@ -104,6 +104,10 @@ import sys
 from datetime import date, timedelta
 from pathlib import Path
 
+_HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(_HERE.parents[2] / "lib"))
+from second_opinion import scenarios  # noqa: E402
+
 RETURNS_SCRIPT = Path(__file__).resolve().parents[2] / "valuation" / "scripts" / "returns.py"
 
 TOL = {"revenue_growth": 0.02, "operating_margin": 0.005, "roe": 0.01}  # distance units, for the nearest scenario
@@ -117,6 +121,10 @@ DEFAULT_TAX = 0.21
 LIGHT_GROWTH_DROP = 0.05
 LIGHT_MARGIN_DROP = 0.02
 FINDINGS = ("supports", "contradicts")
+
+
+def _finite(v: object) -> bool:
+    return isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v)
 
 
 def _num(v: object, field: str) -> float:
@@ -262,29 +270,26 @@ GROWTH_LEVELS = ("below_worst", "normal", "upside", "above_central", "above_all"
 MIN_UPSIDE_DEFAULT = 2.0  # growth.MIN_UPSIDE_DEFAULT: the best case must reach this multiple of the price
 
 
-def supported(scen: list[dict]) -> list[dict]:
-    """The scenarios a re-check measures against: every one but a ``"reference": true`` scenario after
-    the first (shown for comparison only, such as the one the price implies; gate.py leaves it out too)."""
-    return [s for i, s in enumerate(scen) if i == 0 or s.get("reference") is not True]
-
-
 def price_levels(model: dict, style: str = "value", min_upside: float = MIN_UPSIDE_DEFAULT) -> dict:
-    """The prices at which a deep pick's price level changes: the worst, central (first) and best
-    scenario values per share, and ``hurdle``, the price at which the central scenario's annual
-    return falls to the returns input's hurdle (its distributions and exit value discounted at the
-    hurdle; null without a returns input). For ``style`` "growth" ``upside`` takes the place of
-    ``hurdle`` and ``best`` is the highest-value scenario other than the stress test (``"stress": true``
-    on a scenario after the first, which the gate does not test): ``upside`` is the price at which the
-    best scenario's distributions and exit value, discounted at the
-    yearly return that reaches ``min_upside`` over its horizon, are worth exactly the price (null without
-    a returns input); above it the best case no longer reaches ``min_upside``."""
-    scen = supported(model.get("scenarios") or [])
-    vals = [s["value_per_share"] for s in scen if isinstance(s.get("value_per_share"), (int, float))]
-    if not vals:
+    """The prices at which a deep pick's price level changes: the worst, central and best scenario
+    values per share, and ``hurdle``, the price at which the central scenario's annual return falls
+    to the returns input's hurdle (its distributions and exit value discounted at the hurdle; null
+    without a returns input). Central, worst and best are ``scenarios.split``'s: the central one is
+    the model's declared central, and neither the compound stress test nor a reference scenario is
+    the worst or the best. For ``style`` "growth" ``upside`` takes the place of ``hurdle``:
+    ``upside`` is the price at which the best scenario's distributions and exit value, discounted at
+    the yearly return that reaches ``min_upside`` over its horizon, are worth exactly the price (null
+    without a returns input); above it the best case no longer reaches ``min_upside``."""
+    roles = scenarios.split(model, strict=False)
+    gated = roles["gated"]
+    central = roles["central"]
+    vals = [s["value_per_share"] for s in gated if _finite(s.get("value_per_share"))]
+    if not vals or not _finite(central.get("value_per_share")):
         raise ValueError("the model has no scenario values")
-    out = {"worst": min(vals), "central": scen[0]["value_per_share"], "best": max(vals), "hurdle": None}
+    out = {"worst": scenarios.worst(gated)["value_per_share"], "central": central["value_per_share"],
+           "best": scenarios.best(gated)["value_per_share"], "hurdle": None}
     ri = model.get("returns_input") or {}
-    sc = next((x for x in ri.get("scenarios") or [] if x.get("name") == scen[0].get("name")), None)
+    sc = next((x for x in ri.get("scenarios") or [] if x.get("name") == central.get("name")), None)
     if sc:
         h = float(ri.get("hurdle", 0.10))
         dists = sc.get("distributions_per_share") or []
@@ -293,9 +298,7 @@ def price_levels(model: dict, style: str = "value", min_upside: float = MIN_UPSI
     if style == "growth":
         del out["hurdle"]
         out["upside"] = None
-        gated = [s for i, s in enumerate(scen) if isinstance(s.get("value_per_share"), (int, float))
-                 and not (s.get("stress") is True and i > 0)]          # the stress test is not gated (gate.py)
-        best = max(gated, key=lambda s: s["value_per_share"])
+        best = scenarios.best([s for s in gated if isinstance(s.get("value_per_share"), (int, float))])
         out["best"] = best["value_per_share"]
         bs = next((x for x in ri.get("scenarios") or [] if x.get("name") == best.get("name")), None)
         dists = (bs or {}).get("distributions_per_share") or []
@@ -355,7 +358,9 @@ def run_deep(params: dict) -> dict:
     if not isinstance(base_line, dict) or not isinstance(base_line.get("model"), dict) or not base_line["model"].get("scenarios"):
         raise ValueError("baseline.model must be a model.py output with scenarios")
     model = base_line["model"]
-    scen = supported(model["scenarios"])
+    roles = scenarios.split(model, strict=False)
+    scen = roles["supported"]
+    central_sc = roles["central"]
     as_of = _date(params.get("as_of"), "as_of")
     base_as_of = _date(base_line.get("as_of"), "baseline.as_of")
     price = _num(params.get("price"), "price")
@@ -377,15 +382,15 @@ def run_deep(params: dict) -> dict:
     tax = _num(mi["tax_rate"], "model_input.tax_rate") if mi and mi.get("tax_rate") is not None else DEFAULT_TAX
     excluded = set(params.get("exclude_segments") or [])
     if excluded:
-        names = {sg.get("name") for sg in scen[0].get("segments") or []}
+        names = {sg.get("name") for sg in central_sc.get("segments") or []}
         for x in sorted(excluded - names):
             flags.append(_flag("UNKNOWN_SEGMENT", f"segment {x} is not in the model"))
         flags.append(_flag("SEGMENTS_EXCLUDED", f"left out of the comparison (not in reported results yet): {', '.join(sorted(excluded & names))}"))
     paths = {s["name"]: _scenario_paths({"segments": [sg for sg in s.get("segments") or [] if sg.get("name") not in excluded]}, tax)
              for s in scen}
-    central = scen[0]["name"]
+    central = roles["central"]["name"]
     first = paths[central]
-    if mi is None and any(sg.get("kind") == "cost" for sg in scen[0].get("segments") or []):
+    if mi is None and any(sg.get("kind") == "cost" for sg in central_sc.get("segments") or []):
         flags.append(_flag("DEFAULT_TAX", f"no model input saved; cost segments are grossed up at {DEFAULT_TAX:.0%} tax"))
 
     metrics: dict[str, dict] = {}
@@ -402,7 +407,7 @@ def run_deep(params: dict) -> dict:
         if mi_ops and all(sg.get("revenue0") is not None for sg in mi_ops):
             r0_model = sum(_num(sg["revenue0"], f"model_input.{sg.get('name')}.revenue0") for sg in mi_ops)
         if r0_model <= 0:
-            backed = [revenue0_from_years(sg.get("years") or []) for sg in scen[0].get("segments") or []
+            backed = [revenue0_from_years(sg.get("years") or []) for sg in central_sc.get("segments") or []
                       if sg.get("kind") == "operating" and sg.get("name") not in excluded]
             r0_model = sum(b for b in backed if b is not None)
             flags.append(_flag("APPROX_BASE", "no model input saved; the model's starting revenue is backed out of its yearly path"))

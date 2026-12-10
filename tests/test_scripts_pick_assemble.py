@@ -5,31 +5,30 @@ from __future__ import annotations
 
 import json
 import shlex
+import shutil
 
 import pytest
+from case_fixtures import rerun, write_case
 from scripts_util import load_script, run_json
 
 assemble = load_script("stock-screener/scripts/pick_assemble.py")
 GATE = load_script("stock-screener/scripts/gate.py")
+SELECT = load_script("stock-screener/scripts/pick_select.py")
 
 THESIS = 'Steady rail volumes; a $100M buyback at 9x "owner earnings" — it\'s cheap & dull <b>.'
 URLS = {s: f"https://claude.ai/artifact/{s.lower()}-0001" for s in ("SAFE", "ABOVE", "LOSS")}
-SCEN = {"SAFE": [("Base", 62, 0.11), ("Bear", 45, 0.03)], "ABOVE": [("Base", 70, 0.15), ("Bear", 55, 0.08)], "LOSS": [("Base", 60, 0.12), ("Bear", 40, -0.02)]}
+# (name, value_per_share) at a price of 50: the engine's annual return is (value / 50) ** 0.2 - 1,
+# so SAFE earns 12.5% a year with a 0.8% downside, ABOVE clears every test, and LOSS loses 2.1%.
+# A valuation needs a best case above its central one as well as a downside, so each finalist has
+# three: the central value, the severest single story, and the dated best case.
+SCEN = {"SAFE": [("Base", 90.0), ("Bear", 52.0), ("Bull", 120.0)],
+        "ABOVE": [("Base", 95.0), ("Bear", 60.0), ("Bull", 130.0)],
+        "LOSS": [("Base", 85.0), ("Bear", 45.0), ("Bull", 110.0)]}
 
 
-def write_case(cases, symbol, scen, price=50.0, used=None):
-    case = cases / f"deep-{symbol}"
-    case.mkdir(parents=True, exist_ok=True)
-    model = {"symbol": symbol, "price": price, "scenarios": [{"name": n, "value_per_share": v, "summary": "s"} for n, v, _ in scen],
-             "implied": {"field": "margin_shift", "value": -0.01}, "flags": []}
-    returns = {"mode": "paths", "price": price, "horizon": 5, "hurdle": 0.10, "scenarios": [{"name": n, "irr": r} for n, _, r in scen], "flags": []}
-    (case / "model.out.json").write_text(json.dumps(model))
-    (case / "returns.out.json").write_text(json.dumps(returns))
-    (case / "page.json").write_text("{}")
-    if used is not None:
-        caps = {"forensic": 1, "claims": 3, "industry": 4, "segments": 1, "threads": 8, "threads_round2": 4, "red_team": 2}
-        (case / "budget.json").write_text(json.dumps({"plan": "valuation-picker", "caps": caps, "used": {**{k: 0 for k in caps}, "threads": used}}))
-    return case
+def write_selection(run, include=("SAFE", "ABOVE", "LOSS")) -> None:
+    """Write the run's selection.json the way the coordinator does, after the cards exist."""
+    SELECT.run(["--run", str(run), "--include", ",".join(include), "--as-of", "2026-11-10"])
 
 
 def card(ticker, **over) -> dict:
@@ -48,7 +47,7 @@ def industry(name, verdict="favored") -> dict:
             "evidence": [{"claim": "Carloads +3%", "source": "AAR", "date": "2026-09-30"}]}
 
 
-def make_run(tmp_path, symbols=("SAFE", "ABOVE", "LOSS"), notes=True, budget=True, case_used=None):
+def make_run(tmp_path, symbols=("SAFE", "ABOVE", "LOSS"), notes=True, budget=True, case_used=None, selection_for=None):
     run = tmp_path / "pick-2026-11-10"
     for sub in ("industries", "cards", "screen", "context"):
         (run / sub).mkdir(parents=True)
@@ -57,7 +56,11 @@ def make_run(tmp_path, symbols=("SAFE", "ABOVE", "LOSS"), notes=True, budget=Tru
     (run / "industries" / "group3.md").write_text("notes")
     for t in ("SAFE", "ABOVE", "LOSS", "OTHER"):
         (run / "cards" / f"{t}.json").write_text(json.dumps(card(t)))
-        (run / "cards" / f"{t}.data.json").write_text(json.dumps({"ticker": t, "value_hint": 3}))
+        (run / "cards" / f"{t}.data.json").write_text(json.dumps({
+            "ticker": t, "name": f"{t} Inc", "origin": "both", "held": t == "LOSS", "industry": "Railroads",
+            "value_hint": 3, "quick_value": {"basis": "dcf", "base": 60.0, "irr_5y": 0.1},
+            "leverage": {"ok": True, "why": "net debt 0.8x EBITDA", "net_debt_to_ebitda": 0.8},
+            "analysts": {"count": 12}, "flags": [], "missing": []}))
         (run / "cards" / f"{t}.md").write_text("notes")
         (run / "cards" / t).mkdir()
     names = [{"ticker": t, "held": t == "LOSS", "origin": "both", "industry": "Railroads"} for t in ("SAFE", "ABOVE", "LOSS", "OTHER", "UNREAD")]
@@ -73,6 +76,7 @@ def make_run(tmp_path, symbols=("SAFE", "ABOVE", "LOSS"), notes=True, budget=Tru
             "missing_roles": ["ABOVE Red team"], "notes": ["Quick reads were capped at 1 search each."], "profile": "value · years · moderate risk"}, ensure_ascii=False))
     for s in symbols:
         write_case(tmp_path, s, SCEN[s], used=(case_used or {}).get(s))
+    write_selection(run, selection_for or symbols or ("SAFE", "ABOVE", "LOSS"))
     return run
 
 
@@ -90,8 +94,11 @@ def test_three_finalists_make_the_gate_the_pick_and_the_page(tmp_path, capsys) -
     assert gate_in["finalists"][0]["model"] == json.loads((tmp_path / "deep-SAFE" / "model.out.json").read_text())
     direct = json.loads(json.dumps(GATE.run_gate(gate_in)))  # the same verdicts as gate.py run on gate.json
     assert json.loads((run / "gate.out.json").read_text()) == direct
-    assert {r["symbol"]: r["verdict"] for r in direct["results"]} == {"SAFE": "pass", "ABOVE": "pass_flagged", "LOSS": "fail"}
-    assert out["gate"] == {"pass": 1, "pass_flagged": 1, "fail": 1} and out["picks"] == ["SAFE", "ABOVE"] and out["near_misses"] == ["LOSS"]
+    # No distributions in these fixtures, so "clears the floor" and "value at or above the price" are
+    # the same test: a passing fixture is always flagged for a downside case that sits above the price.
+    assert {r["symbol"]: r["verdict"] for r in direct["results"]} == {"SAFE": "pass_flagged", "ABOVE": "pass_flagged", "LOSS": "fail"}
+    # both passes are flagged, so the gate orders them by central return: ABOVE (13.7%) before SAFE (12.5%)
+    assert out["gate"] == {"pass": 0, "pass_flagged": 2, "fail": 1} and out["picks"] == ["ABOVE", "SAFE"] and out["near_misses"] == ["LOSS"]
     assert out["out"] == str(run / "page.html") and out["pick"] == str(run / "pick.json")
 
     raw = (run / "pick.json").read_text(encoding="utf-8")
@@ -117,11 +124,11 @@ def test_three_finalists_make_the_gate_the_pick_and_the_page(tmp_path, capsys) -
     assert "a $100M buyback at 9x" in html and "Deep picks" in html and URLS["SAFE"] in html
 
     assert len(out["save_commands"]) == 2
-    words = shlex.split(out["save_commands"][0])
+    words = shlex.split(out["save_commands"][1])  # SAFE: ABOVE, with the higher central return, comes first
     assert words[1].endswith("picks.py") and words[2:4] == ["save-deep", "SAFE"]
     assert words[words.index("--case") + 1] == str(tmp_path / "deep-SAFE")
     assert words[words.index("--thesis") + 1] == THESIS and words[words.index("--source") + 1] == URLS["SAFE"]
-    assert shlex.split(out["save_commands"][1])[3] == "ABOVE"
+    assert shlex.split(out["save_commands"][0])[3] == "ABOVE"
     assert out["flags"] == []
 
 
@@ -136,7 +143,7 @@ def test_missing_model_output_is_exit_2_and_nothing_is_written(tmp_path, capsys)
     rc, out = run_json(assemble, ["--run", str(run), "--finalists", finalists_arg()], capsys)
     assert rc == 2 and "ABOVE" in out["error"] and not (run / "gate.json").exists()
     (tmp_path / "deep-SAFE" / "returns.out.json").unlink()
-    rc, out = run_json(assemble, ["--run", str(run), "--finalists", "SAFE=" + URLS["SAFE"]], capsys)
+    rc, out = run_json(assemble, ["--run", str(run), "--finalists", finalists_arg()], capsys)
     assert rc == 2 and "SAFE" in out["error"] and "returns.out.json" in out["error"] and not (run / "gate.json").exists()
 
 
@@ -174,25 +181,29 @@ def test_thesis_for_a_gate_failure_is_dropped_with_a_note(tmp_path, capsys) -> N
     assert "It was cheap." not in (run / "pick.json").read_text()
     codes = {f["code"] for f in out["flags"]}
     assert codes == {"PICK_NOTE_DROPPED", "THESIS_MISSING"}
-    assert len(out["save_commands"]) == 2 and "--thesis" not in out["save_commands"][1]  # ABOVE passed without a thesis
+    commands = out["save_commands"]
+    with_thesis = [c for c in commands if "--thesis" in c]
+    assert len(commands) == 2 and len(with_thesis) == 1 and "SAFE" in with_thesis[0]  # ABOVE passed without a thesis
 
 
 def test_invalid_card_fails_validation_and_writes_nothing(tmp_path, capsys) -> None:
     run = make_run(tmp_path)
     (run / "cards" / "OTHER.json").write_text(json.dumps(card("OTHER", scores={"quality": 6, "direction": 3, "tailwind": 4, "value": 3})))
     rc, out = run_json(assemble, ["--run", str(run), "--finalists", finalists_arg()], capsys)
-    assert rc == 2 and "OTHER" in out["error"] and "score" in out["error"]
+    # the card changed under the record, which is the first thing assembly can see
+    assert rc == 2 and "OTHER" in out["error"] and "selection" in out["error"] or "pick_select.py" in out["error"]
     for name in ("gate.json", "gate.out.json", "pick.json", "page.html"):
         assert not (run / name).exists()
 
 
 def test_hurdle_floor_cases_and_missing_extras(tmp_path, capsys) -> None:
-    run = make_run(tmp_path, symbols=(), notes=False, budget=False)
+    run = make_run(tmp_path, symbols=(), notes=False, budget=False, selection_for=("LOSS",))
     cases = tmp_path / "elsewhere"
     write_case(cases, "LOSS", SCEN["LOSS"])
     (cases / "deep-LOSS" / "page.json").unlink()
     (run / "pool.json").unlink()
     (run / "cards" / "ABOVE.json").write_text("{half")
+    write_selection(run, ("LOSS",))  # the unreadable card drops out of the record; the page still skips it
     (run / "industries" / "scan3-scratch.json").write_text(json.dumps({"not": "a list"}))
     rc, out = run_json(assemble, ["--run", str(run), "--finalists", "loss=" + URLS["LOSS"], "--cases", str(cases), "--hurdle", "0.07", "--floor", "-0.03"], capsys)
     assert rc == 0, out
@@ -281,6 +292,8 @@ def test_a_card_written_with_a_dotted_ticker_finds_its_pool_row(tmp_path, capsys
     pool = json.loads((run / "pool.json").read_text())
     pool["names"].append({"ticker": "BRK-B", "held": True})
     (run / "pool.json").write_text(json.dumps(pool))
+    (run / "cards" / "BRK.B.data.json").write_text(json.dumps({"ticker": "BRK.B", "value_hint": 3, "leverage": {"ok": True}}))
+    write_selection(run)  # a card added after the selection is recorded needs the record rewritten
     rc, out = run_json(assemble, ["--run", str(run), "--finalists", finalists_arg(), "--as-of", "2026-11-10"], capsys)
     assert rc == 0, out
     assert {c["ticker"]: c["held"] for c in json.loads((run / "pick.json").read_text())["candidates"]}["BRK.B"] is True
@@ -311,12 +324,9 @@ def test_old_folder_with_growth_notes_and_a_value_gate_scores_value(tmp_path, ca
 
 def _growth_run(tmp_path, with_run_json=True, notes_profile=None):
     run = make_run(tmp_path, symbols=())
-    scen = {"SAFE": [("Base", 70, 0.07), ("Bull", 140, 0.20)], "ABOVE": [("Base", 70, 0.07), ("Bull", 90, 0.12)], "LOSS": [("Base", 40, -0.04), ("Bull", 150, 0.25)]}
+    scen = {"SAFE": [("Base", 70.0), ("Bull", 140.0)], "ABOVE": [("Base", 70.0), ("Bull", 90.0)], "LOSS": [("Base", 40.0), ("Bull", 150.0)]}
     for s, rows in scen.items():
-        case = write_case(tmp_path, s, rows)
-        model = json.loads((case / "model.out.json").read_text())
-        model["horizon"] = 5
-        (case / "model.out.json").write_text(json.dumps(model))
+        write_case(tmp_path, s, rows)
     if with_run_json:
         (run / "run.json").write_text(json.dumps({"profile": "growth"}))
     if notes_profile:
@@ -325,6 +335,7 @@ def _growth_run(tmp_path, with_run_json=True, notes_profile=None):
         (run / "picks-notes.json").write_text(json.dumps(notes))
     for t in ("SAFE", "ABOVE", "LOSS", "OTHER"):
         (run / "cards" / f"{t}.json").write_text(json.dumps(_growth_card(t, {"quality": 4, "direction": 3, "tailwind": 4, "upside": 3})))
+    write_selection(run)
     return run
 
 
@@ -419,3 +430,162 @@ def test_a_malformed_theme_file_is_left_off_the_page(tmp_path, capsys) -> None:
     (run / "context" / "themes.json").write_text("[]")
     funnel, out = _funnel(run, tmp_path, capsys)
     assert "Themes scouted" not in funnel and "THEME_FILE_SKIPPED" in {f["code"] for f in out["flags"]}
+
+
+def test_a_case_is_built_by_the_engine(tmp_path) -> None:
+    write_case(tmp_path, "SAFE", [("Base", 90.0), ("Bear", 40.0)])
+    model = json.loads((tmp_path / "deep-SAFE" / "model.out.json").read_text())
+    rets = json.loads((tmp_path / "deep-SAFE" / "returns.out.json").read_text())
+    assert [s["value_per_share"] for s in model["scenarios"]] == [90.0, 40.0]
+    assert rets["scenarios"][0]["irr"] == pytest.approx((90.0 / 50.0) ** 0.2 - 1, abs=1e-6)
+    assert json.loads((tmp_path / "deep-SAFE" / "runs.json").read_text())[-1]["label"] == "red-team"
+    assert json.loads((tmp_path / "deep-SAFE" / "model.json").read_text())["central"] == "Base"
+
+
+# --- Assembly reads the selection record ---
+
+
+def test_a_run_without_a_selection_record_is_exit_2(tmp_path, capsys) -> None:
+    run = make_run(tmp_path)
+    (run / "selection.json").unlink()
+    rc, out = run_json(assemble, ["--run", str(run), "--finalists", finalists_arg()], capsys)
+    assert rc == 2 and "selection.json" in out["error"] and not (run / "gate.json").exists()
+
+
+def test_finalists_must_follow_the_selection_order(tmp_path, capsys) -> None:
+    run = make_run(tmp_path)
+    rc, out = run_json(assemble, ["--run", str(run), "--finalists", finalists_arg(("LOSS", "SAFE", "ABOVE"))], capsys)
+    assert rc == 2 and "selection order" in out["error"] and "LOSS" in out["error"]
+    assert not (run / "gate.json").exists()
+
+
+def test_an_included_name_without_a_valuation_stops_the_run(tmp_path, capsys) -> None:
+    run = make_run(tmp_path)
+    shutil.rmtree(tmp_path / "deep-ABOVE")
+    rc, out = run_json(assemble, ["--run", str(run), "--finalists", "SAFE=" + URLS["SAFE"]], capsys)
+    assert rc == 2 and "ABOVE" in out["error"] and "no deep valuation" in out["error"]
+
+
+def test_a_card_rescored_after_the_selection_stops_the_run(tmp_path, capsys) -> None:
+    run = make_run(tmp_path)
+    (run / "cards" / "SAFE.json").write_text(json.dumps(card("SAFE", scores={"quality": 5, "direction": 3, "tailwind": 4, "value": 3})))
+    rc, out = run_json(assemble, ["--run", str(run), "--finalists", finalists_arg()], capsys)
+    assert rc == 2 and "SAFE" in out["error"] and "pick_select.py" in out["error"]
+
+
+def test_the_record_reaches_the_page_input(tmp_path, capsys) -> None:
+    run = make_run(tmp_path)
+    rc, _ = run_json(assemble, ["--run", str(run), "--finalists", finalists_arg(), "--as-of", "2026-11-10"], capsys)
+    pick = json.loads((run / "pick.json").read_text())
+    assert rc == 0 and pick["selection"] == json.loads((run / "selection.json").read_text())
+
+
+def test_an_unsupported_label_reaches_the_notes(tmp_path, capsys) -> None:
+    run = make_run(tmp_path)
+    params = json.loads((tmp_path / "deep-SAFE" / "model.json").read_text())
+    params["scenarios"].append({"name": "Price implies", "value_per_share": 12.0, "reference": True})
+    (tmp_path / "deep-SAFE" / "model.json").write_text(json.dumps(params))
+    rerun(tmp_path / "deep-SAFE", "baseline")
+    rerun(tmp_path / "deep-SAFE", "red-team")
+    rc, out = run_json(assemble, ["--run", str(run), "--finalists", finalists_arg(), "--as-of", "2026-11-10"], capsys)
+    notes = json.loads((run / "pick.json").read_text())["notes"]
+    assert rc == 0, out
+    assert any("SAFE" in n and "reference" in n and "judged like any other scenario" in n for n in notes)
+
+
+# --- Assembly re-runs the valuation before it gates it ---
+
+
+def test_a_model_output_that_does_not_match_its_input_stops_the_run(tmp_path, capsys) -> None:
+    run = make_run(tmp_path)
+    model = json.loads((tmp_path / "deep-SAFE" / "model.out.json").read_text())
+    model["scenarios"][0]["value_per_share"] = 99.0
+    (tmp_path / "deep-SAFE" / "model.out.json").write_text(json.dumps(model))
+    rc, out = run_json(assemble, ["--run", str(run), "--finalists", finalists_arg()], capsys)
+    assert rc == 2 and "SAFE" in out["error"] and "model.json" in out["error"]
+    assert not (run / "gate.json").exists()
+
+
+def test_a_model_edited_after_the_run_stops_the_run(tmp_path, capsys) -> None:
+    run = make_run(tmp_path)
+    params = json.loads((tmp_path / "deep-SAFE" / "model.json").read_text())
+    params["segments"][0]["value"] = 123.0
+    (tmp_path / "deep-SAFE" / "model.json").write_text(json.dumps(params))
+    rc, out = run_json(assemble, ["--run", str(run), "--finalists", finalists_arg()], capsys)
+    assert rc == 2 and "SAFE" in out["error"] and "digest" in out["error"].lower()
+
+
+def test_a_valuation_without_a_red_team_run_stops_the_run(tmp_path, capsys) -> None:
+    run = make_run(tmp_path)
+    # a different model, so the old red-team run does not cover it
+    write_case(tmp_path, "SAFE", [("Base", 91.0), ("Bear", 52.0), ("Bull", 121.0)], red_team=False)
+    rc, out = run_json(assemble, ["--run", str(run), "--finalists", finalists_arg()], capsys)
+    assert rc == 2 and "SAFE" in out["error"] and "red team" in out["error"].lower()
+
+
+def test_an_unresolved_no_best_case_stops_the_run(tmp_path, capsys) -> None:
+    run = make_run(tmp_path)
+    write_case(tmp_path, "SAFE", [("Base", 95.0), ("Bear", 90.0)])  # no scenario beats the central one
+    rc, out = run_json(assemble, ["--run", str(run), "--finalists", finalists_arg()], capsys)
+    assert rc == 2 and "SAFE" in out["error"] and "NO_BEST_CASE" in out["error"]
+
+
+def test_a_model_without_a_declared_central_stops_the_run(tmp_path, capsys) -> None:
+    run = make_run(tmp_path)
+    params = json.loads((tmp_path / "deep-SAFE" / "model.json").read_text())
+    params.pop("central")
+    (tmp_path / "deep-SAFE" / "model.json").write_text(json.dumps(params))
+    rc, out = run_json(assemble, ["--run", str(run), "--finalists", finalists_arg()], capsys)
+    assert rc == 2 and "SAFE" in out["error"] and "central" in out["error"]
+
+
+def test_a_valuation_without_its_model_input_stops_the_run(tmp_path, capsys) -> None:
+    run = make_run(tmp_path)
+    (tmp_path / "deep-SAFE" / "model.json").unlink()
+    rc, out = run_json(assemble, ["--run", str(run), "--finalists", finalists_arg()], capsys)
+    assert rc == 2 and "SAFE" in out["error"] and "model.json" in out["error"]
+
+
+# --- Review fixes: the record and the files on disk cannot disagree ---
+
+
+def test_a_label_edited_in_the_saved_output_is_refused(tmp_path, capsys) -> None:
+    """The gate's verdict must be reproducible from model.json: a label only in model.out.json is not."""
+    run = make_run(tmp_path)
+    model = json.loads((tmp_path / "deep-SAFE" / "model.out.json").read_text())
+    model["scenarios"][1].update({"stress": True, "risk_ids": ["rate", "credit"]})  # Bear, the downside
+    (tmp_path / "deep-SAFE" / "model.out.json").write_text(json.dumps(model))
+    rc, out = run_json(assemble, ["--run", str(run), "--finalists", finalists_arg()], capsys)
+    assert rc == 2 and "SAFE" in out["error"] and "model.json" in out["error"]
+
+
+def test_a_finalist_card_written_with_a_dot_is_found(tmp_path, capsys) -> None:
+    run = make_run(tmp_path)
+    (run / "cards" / "BRK.B.json").write_text(json.dumps(card("BRK.B")))
+    (run / "cards" / "BRK-B.data.json").write_text(json.dumps({"ticker": "BRK.B", "value_hint": 3, "leverage": {"ok": True},
+                                                                "quick_value": {"basis": "dcf", "base": 60.0, "irr_5y": 0.1}}))
+    pool = json.loads((run / "pool.json").read_text())
+    pool["names"].append({"ticker": "BRK-B", "held": True})
+    (run / "pool.json").write_text(json.dumps(pool))
+    write_case(tmp_path, "BRK-B", SCEN["SAFE"])
+    write_selection(run, ("SAFE", "ABOVE", "LOSS", "BRK-B"))
+    urls = f"{finalists_arg()},BRK-B=https://claude.ai/artifact/brk-b-0001"
+    rc, out = run_json(assemble, ["--run", str(run), "--finalists", urls, "--as-of", "2026-11-10"], capsys)
+    assert rc == 0, out
+    assert "BRK-B" in out["picks"] or "BRK-B" in out["near_misses"]
+
+
+def test_a_non_finalist_card_rescored_after_the_selection_stops_the_run(tmp_path, capsys) -> None:
+    run = make_run(tmp_path)
+    (run / "cards" / "OTHER.json").write_text(json.dumps(card("OTHER", scores={"quality": 5, "direction": 3, "tailwind": 4, "value": 5})))
+    rc, out = run_json(assemble, ["--run", str(run), "--finalists", finalists_arg()], capsys)
+    assert rc == 2 and "OTHER" in out["error"] and "pick_select.py" in out["error"]
+
+
+def test_a_saved_value_that_is_not_a_number_is_exit_2(tmp_path, capsys) -> None:
+    run = make_run(tmp_path)
+    model = json.loads((tmp_path / "deep-SAFE" / "model.out.json").read_text())
+    model["scenarios"][0]["value_per_share"] = "ninety"
+    (tmp_path / "deep-SAFE" / "model.out.json").write_text(json.dumps(model))
+    rc, out = run_json(assemble, ["--run", str(run), "--finalists", finalists_arg()], capsys)
+    assert rc == 2 and "SAFE" in out["error"] and "error" in out

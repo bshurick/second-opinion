@@ -264,7 +264,8 @@ def test_added_and_dropped_scenarios_are_listed_when_the_central_one_matches(tmp
 
 def _scenarios_at(*shifts: tuple[str, float, bool]) -> list[dict]:
     """A scenario per (name, margin, stress); the first is the central one."""
-    return [{"name": n, "summary": n, "must_be_true": [n], **({"stress": True} if st else {}),
+    return [{"name": n, "summary": n, "must_be_true": [n],
+             **({"stress": True, "risk_ids": ["rates", "credit"]} if st else {}),
              **({"overrides": {"Core": {"margin": m}}} if i else {})} for i, (n, m, st) in enumerate(shifts)]
 
 
@@ -302,3 +303,38 @@ def test_reference_scenario_is_not_a_best_case_and_not_in_position() -> None:
     assert out["position"] == "all_below_price"
     assert any(f["code"] == "NO_BEST_CASE" for f in out["flags"])
     assert out["scenarios"][2]["reference"] is True
+
+
+# --- The digest ties model.json to its outputs and its run history ---
+
+
+def test_the_model_digest_is_the_same_through_the_returns_and_the_run(tmp_path, capsys) -> None:
+    case = write_case(tmp_path, model_input())
+    rc, out = run(case, capsys)
+    assert rc == 0, out
+    model = json.loads((case / "model.out.json").read_text())
+    rets = json.loads((case / "returns.out.json").read_text())
+    runs = json.loads((case / "runs.json").read_text())
+    assert model["input_digest"].startswith("sha256:")
+    assert out["model_digest"] == model["input_digest"]
+    assert rets["model_digest"] == model["input_digest"] == runs[-1]["model_digest"]
+    assert model["returns_input"]["model_digest"] == model["input_digest"]
+
+
+def test_a_key_starting_with_an_underscore_does_not_change_the_digest(tmp_path, capsys) -> None:
+    plain = write_case(tmp_path, model_input())
+    (tmp_path / "notes").mkdir()
+    noted = write_case(tmp_path / "notes", model_input(_notes="scratch: fill the segments"))
+    run(plain, capsys)
+    run(noted, capsys)
+    a = json.loads((plain / "model.out.json").read_text())["input_digest"]
+    b = json.loads((noted / "model.out.json").read_text())["input_digest"]
+    assert a == b
+
+
+def test_returns_echoes_a_missing_digest_as_null() -> None:
+    rets = RETURNS.run_returns(MODEL.run_model(model_input())["returns_input"])
+    assert "model_digest" in rets
+    payload = MODEL.run_model(model_input())["returns_input"]
+    del payload["model_digest"]
+    assert RETURNS.run_returns(payload)["model_digest"] is None

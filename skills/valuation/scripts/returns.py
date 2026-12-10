@@ -20,11 +20,13 @@ The price closes on fair value by the horizon; fair value compounds at cost_of_e
 dividend_yield and pays dividend_yield on the prior year's value, so buying at fair value earns the
 cost of equity exactly.
 
-Output: {"mode", "price", "horizon", "hurdle", "scenarios": [{"name", "irr", "irr_at_multiple",
+Output: {"mode", "price", "horizon", "hurdle", "model_digest", "scenarios": [{"name", "irr", "irr_at_multiple",
 "total_multiple", "hurdle_exit_value", "exit_value_per_share", "distributions_total"}],
 "assumptions": [...], "flags": [{"code", "message"}]}. ``irr`` solves price = sum of discounted
 distributions + discounted exit by bisection on [-0.99, 5]; null when no rate in that range does.
-``hurdle_exit_value`` is the exit value per share that earns exactly the hurdle. When the exit plus
+``model_digest`` is the fingerprint of the model input that produced these paths (model.py's
+``input_digest``), null when the caller gave none. ``hurdle_exit_value`` is the exit value per share
+that earns exactly the hurdle. When the exit plus
 distributions is not positive, ``irr`` is -1 and TOTAL_LOSS is flagged. A negative exit value is
 floored at 0 (a shareholder cannot lose more than the price) and flagged EXIT_FLOORED; an IRR the
 bracket cannot reach is null and flagged IRR_UNSOLVED.
@@ -79,6 +81,9 @@ def run_returns(params: dict) -> dict:
         raise ValueError("horizon must be a positive integer")
     h = int(h)
     hurdle = _num(params.get("hurdle", 0.10), "hurdle")
+    model_digest = params.get("model_digest")
+    if model_digest is not None and not isinstance(model_digest, str):
+        raise ValueError("model_digest must be a string")
     scenarios = params.get("scenarios")
     if not isinstance(scenarios, list):
         raise ValueError("scenarios must be a list")
@@ -125,7 +130,8 @@ def run_returns(params: dict) -> dict:
             "total_multiple": round(total / price, 4), "hurdle_exit_value": round(hurdle_exit, 2),
             "exit_value_per_share": round(exit_v, 2), "distributions_total": round(sum(dists), 4),
         })
-    return {"mode": mode, "price": price, "horizon": h, "hurdle": hurdle, "scenarios": out, "assumptions": assumptions, "flags": flags}
+    return {"mode": mode, "price": price, "horizon": h, "hurdle": hurdle, "model_digest": model_digest,
+            "scenarios": out, "assumptions": assumptions, "flags": flags}
 
 
 def main() -> None:

@@ -30,8 +30,18 @@ def _fake_frames():
     rev = {1: [1000e6, 1300e6, 1690e6, 2197e6], 2: [1000e6, 1050e6, 1100e6, 1160e6], 3: [1000e6, 1300e6, 1690e6, 2197e6]}
     f: dict[tuple[str, str], list] = {}
 
+    def filed(period: str) -> str:
+        """A filing date a reader on the screen date could have seen (the SEC's own calendar)."""
+        if "Q1" in period:
+            return f"{period[2:6]}-05-05"
+        if "Q2" in period:
+            return f"{period[2:6]}-08-05"
+        if "Q3" in period:
+            return f"{period[2:6]}-11-05"
+        return f"{int(period[2:6]) + 1}-02-15"  # a fiscal year or its Q4 instant
+
     def put(concept, period, cik, val):
-        f.setdefault((concept, period), []).append({"cik": cik, "val": val})
+        f.setdefault((concept, period), []).append({"cik": cik, "val": val, "filed": filed(period), "accn": f"{cik}-{period}"})
 
     for cik, series in rev.items():
         for y, v in zip(YEARS, series):
@@ -56,6 +66,8 @@ def _fake_frames():
         concept = "RevenueFromContractWithCustomerExcludingAssessedTax" if cik == 1 else "Revenues"
         put(concept, "CY2026Q2", cik, 650e6)
         put(concept, "CY2025Q2", cik, 500e6)
+        put(concept, "CY2026Q1", cik, 620e6)
+        put(concept, "CY2025Q1", cik, 480e6)
     return f
 
 
@@ -91,8 +103,9 @@ def _run(frames, *argv, **kw):
 
 
 def test_quarter_periods_allow_for_the_filing_lag() -> None:
-    assert SCREEN.quarter_periods(TODAY) == [("CY2026Q2", "CY2025Q2"), ("CY2026Q1", "CY2025Q1")]
-    assert SCREEN.quarter_periods(dt.date(2026, 2, 10)) == [("CY2025Q3", "CY2024Q3"), ("CY2025Q2", "CY2024Q2")]
+    # three candidates, newest first: a late filer falls back to the quarter that is on file
+    assert SCREEN.quarter_periods(TODAY) == [("CY2026Q2", "CY2025Q2"), ("CY2026Q1", "CY2025Q1"), ("CY2025Q4", "CY2024Q4")]
+    assert SCREEN.quarter_periods(dt.date(2026, 2, 10)) == [("CY2025Q3", "CY2024Q3"), ("CY2025Q2", "CY2024Q2"), ("CY2025Q1", "CY2024Q1")]
 
 
 def test_build_companies_stitches_revenue_across_concepts(frames) -> None:
@@ -150,7 +163,7 @@ def test_growth_screen_end_to_end(frames) -> None:
     assert out["priced"] == {"count": 2, "of": 2, "limit": 400}
     m = out["survivors"][0]["metrics"]
     assert m["implied_growth"] is not None and m["momentum"] == 0.4 and m["sector"] == "Technology"
-    assert "companies" not in out and out["latest_quarter_periods"] == ["CY2026Q2", "CY2026Q1"]
+    assert "companies" not in out and out["latest_quarter_periods"] == ["CY2026Q2", "CY2026Q1", "CY2025Q4"]
     assert out["funnel"][0] == {"stage": "universe", "remaining": 3}
     assert out["coverage"] == {"2022": 3, "2023": 3, "2024": 3, "2025": 3}
 
@@ -215,10 +228,14 @@ def test_lookback_prices_the_past_screen_and_reports_what_happened(frames) -> No
     s = out["survivors"][0]
     assert s["ticker"] == "GROW" and s["rank"] == 1
     assert s["forward_return"] == pytest.approx(60.0 / grow[at]["close"] - 1, abs=1e-4) and s["beat_benchmark"] is True
-    assert s["metrics"]["market_cap"] == pytest.approx(3e9 * grow[at]["close"] / 60.0)  # scaled back to the screen date
+    # the screen date's own close times the share count reported in the last fiscal year on file
+    company = next(c for c in SCREEN.build_companies(frames, YEARS, SCREEN.quarter_periods(dt.date(2026, 7, 1)), NAMES, as_of=dt.date(2026, 7, 1)) if c["ticker"] == "GROW")
+    cap = grow[at]["close"] * company["annual"]["diluted_shares"]["2025"]
+    assert s["metrics"]["market_cap"] == pytest.approx(cap)
     assert out["benchmark"]["symbol"] == "SPY" and out["benchmark"]["return"] == pytest.approx(120.0 / spy[at]["close"] - 1, abs=1e-4)
     assert out["summary"]["survivors"] == 1 and out["summary"]["beat_benchmark_share"] == 1.0 and out["summary"]["rank_correlation"] is None
-    assert {"ONE_PERIOD", "SURVIVORSHIP", "APPROXIMATE_VALUE", "SMALL_SAMPLE"} <= {f["code"] for f in out["flags"]}
+    assert {"ONE_PERIOD", "SURVIVORSHIP", "SHARE_BASIS", "SMALL_SAMPLE"} <= {f["code"] for f in out["flags"]}
+    assert "APPROXIMATE_VALUE" not in {f["code"] for f in out["flags"]}
 
 
 def test_lookback_leaves_out_companies_with_no_price_on_the_screen_date(frames) -> None:
@@ -434,3 +451,89 @@ def test_lookback_splits_survivors_by_the_200_week_line(frames) -> None:
     assert split["below"]["count"] == 1 and split["above"]["count"] == 0
     assert split["slope_falling"]["count"] == 1 and split["no_history"] == 0
     assert out["survivors"][0]["metrics"]["ma200w_gap"] < 0
+
+
+def test_lookback_prices_a_company_with_no_quote_today(frames) -> None:
+    """The value, the debt and the cash are that date's own figures, so Yahoo's profile is not needed."""
+    today = dt.date(2027, 7, 1)
+    start = dt.date(2025, 4, 1)
+    grow = _bars(start, (today - start).days + 1, 10.0, 60.0)
+    at = (dt.date(2026, 7, 1) - start).days
+    ns = LOOKBACK.parser().parse_args(["--year", "2025"])
+    out = LOOKBACK.run(ns, frame=frames, quoter=lambda ticker: None, today=today, names=NAMES,
+                       history_of=lambda t, s: {"GROW": grow, "SPY": grow})
+    s = out["survivors"][0]
+    when = dt.date(2026, 7, 1)
+    company = next(c for c in SCREEN.build_companies(frames, YEARS, SCREEN.quarter_periods(when), NAMES, as_of=when) if c["ticker"] == "GROW")
+    cap = grow[at]["close"] * company["annual"]["diluted_shares"]["2025"]
+    assert s["ticker"] == "GROW" and s["metrics"]["market_cap"] == pytest.approx(cap)
+    assert s["metrics"]["enterprise_value"] == pytest.approx(cap + company["balance"]["debt"] - company["balance"]["cash"])
+    assert s["metrics"]["price"] == pytest.approx(grow[at]["close"])
+
+
+def test_lookback_runs_several_screen_dates_and_pools_them(frames) -> None:
+    today = dt.date(2027, 7, 1)
+    start = dt.date(2025, 4, 1)
+    bars = _bars(start, (today - start).days + 1, 10.0, 60.0)
+    ns = LOOKBACK.parser().parse_args(["--from-year", "2024", "--to-year", "2025"])
+    out = LOOKBACK.run(ns, frame=frames, quoter=quoter, today=today, names=NAMES,
+                       history_of=lambda t, s: {"GROW": bars, "SPY": bars})
+    assert [p["screen_date"] for p in out["periods"]] == ["2025-07-01", "2026-07-01"]
+    assert all(p["summary"]["survivors"] >= 0 for p in out["periods"])
+    pooled = out["pooled"]
+    assert pooled["periods"] == 2 and pooled["survivors"] == sum(p["summary"]["survivors"] for p in out["periods"])
+    assert isinstance(pooled["coverage"], dict) and pooled["coverage"]["screen_dates"] == 2
+    assert "ONE_PERIOD" not in {f["code"] for f in out["flags"]}
+    assert "rank_correlation_ci" in pooled and "beat_benchmark_share_ci" in pooled
+
+
+def test_a_single_year_keeps_its_familiar_shape(frames) -> None:
+    today = dt.date(2027, 7, 1)
+    start = dt.date(2025, 4, 1)
+    bars = _bars(start, (today - start).days + 1, 10.0, 60.0)
+    ns = LOOKBACK.parser().parse_args(["--year", "2025"])
+    out = LOOKBACK.run(ns, frame=frames, quoter=quoter, today=today, names=NAMES, history_of=lambda t, s: {"GROW": bars, "SPY": bars})
+    assert out["screen_date"] == "2026-07-01" and len(out["periods"]) == 1 and out["survivors"]
+    assert "ONE_PERIOD" in {f["code"] for f in out["flags"]} and out["pooled"]["periods"] == 1
+
+
+@pytest.mark.parametrize("argv, needle", [
+    (["--from-year", "2025", "--to-year", "2024"], "--from-year"),
+    (["--year", "2025", "--from-year", "2024"], "--year"),
+    (["--from-year", "2019", "--to-year", "2025"], "at most"),  # seven screen dates, six allowed
+])
+def test_bad_walk_forward_windows_are_exit_2(argv, needle, frames) -> None:
+    with pytest.raises(LOOKBACK.InvalidInput, match=needle):
+        LOOKBACK.run(LOOKBACK.parser().parse_args(argv), frame=frames, quoter=quoter, today=TODAY, names=NAMES, history_of=lambda t, s: {})
+
+
+def test_an_undated_frame_source_is_flagged_as_reported_not_point_in_time(frames) -> None:
+    """The real SEC frames carry no filing date: the report says so instead of looking empty."""
+    undated = {key: [{k: v for k, v in row.items() if k != "filed"} for row in rows] for key, rows in frames.data.items()}
+    today = dt.date(2027, 7, 1)
+    start = dt.date(2025, 4, 1)
+    grow = _bars(start, (today - start).days + 1, 10.0, 60.0)
+    ns = LOOKBACK.parser().parse_args(["--year", "2025"])
+    out = LOOKBACK.run(ns, frame=lambda c, p, unit="USD": undated.get((c, p), []), quoter=quoter, today=today, names=NAMES,
+                       history_of=lambda t, s: {"GROW": grow, "SPY": grow})
+    codes = {f["code"] for f in out["flags"]}
+    assert "AS_REPORTED" in codes and out["summary"]["survivors"] >= 1  # read as reported, not empty
+
+
+def test_a_split_since_the_fiscal_year_does_not_shrink_the_market_value(frames) -> None:
+    """The share count is the newest one on the frames, so a split-adjusted close pairs with it."""
+    today = dt.date(2027, 7, 1)
+    start = dt.date(2025, 4, 1)
+    grow = _bars(start, (today - start).days + 1, 10.0, 60.0)
+    at = (dt.date(2026, 7, 1) - start).days
+    # the frames hold today's post-split count: twenty times the one the 2025 screen saw
+    data = {key: list(rows) for key, rows in frames.data.items()}
+    base = frames.data[(SCREEN.SHARES, "CY2025")]
+    post = [{"cik": r["cik"], "val": r["val"] * 20, "filed": "2027-02-15", "accn": "post"} for r in base]
+    data[(SCREEN.SHARES, "CY2026")] = post
+    ns = LOOKBACK.parser().parse_args(["--year", "2025"])
+    out = LOOKBACK.run(ns, frame=lambda c, p, unit="USD": data.get((c, p), []), quoter=quoter, today=today, names=NAMES,
+                       history_of=lambda t, s: {"GROW": grow, "SPY": grow})
+    s = out["survivors"][0]
+    shares_today = next(r["val"] for r in post if r["cik"] == 1)  # the post-split count
+    assert s["metrics"]["market_cap"] == pytest.approx(grow[at]["close"] * shares_today)

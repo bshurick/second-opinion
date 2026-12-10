@@ -11,11 +11,13 @@ is left as it is), runs model.py and then returns.py on the model's ``returns_in
 
 Prints::
 
-    {"run": n, "label", "price",
+    {"run": n, "label", "price", "model_digest",
      "scenarios": [{"name", "value_per_share", "value_ex_premiums", "upside", "irr", "change_vs_prev", "stress", "reference"}],
      "compared_to", "max_move", "round2_due", "unmatched": [{"name", "run", "value_per_share"}],
      "position", "implied", "flags": [{"code", "message"}]}
 
+``model_digest`` is model.py's ``input_digest``, so ``runs.json`` records which model each run
+valued; an entry whose digest differs from the current ``model.json`` is a run of an older model.
 ``run`` counts from 1. ``irr`` is returns.py's annualized return at today's price. ``compared_to``
 is the run the move is measured against: ``--compare-to N`` (a ``run`` number in runs.json), by
 default the previous run; null on the first run. Pass the number of the last run before a thread
@@ -188,6 +190,7 @@ def summarize(model: dict, rets: dict, runs: list[dict], label: str | None, agai
         extra_flags.append({"code": "NO_BEST_CASE", "message": "No scenario is better than the central one; add a best case backed by dated ledger claims and rerun."})
     max_move = max(moves) if moves else None
     return {"run": number, "label": label, "price": model.get("price"), "scenarios": scenarios,
+            "model_digest": model.get("input_digest"),
             "compared_to": against.get("run") if against else None, "max_move": max_move, "round2_due": max_move is not None and max_move > ROUND2_MOVE,
             "unmatched": unmatched,
             "position": _position([s["value_per_share"] for i, s in enumerate(scenarios) if i == 0 or not s["reference"]], model.get("price")),
