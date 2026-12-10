@@ -8,8 +8,6 @@
 
 Second Opinion is a Claude Code plugin for your own finances. It reads the brokerage accounts you connect and the statements you give it, then works through questions about your portfolio, taxes, debt, home, and retirement. It lays out the numbers, the cases for and against, and the risks. It does not tell you to buy, sell, or hold.
 
-![Portfolio brief for a sample household](docs/images/portfolio-brief.png)
-
 > An independent open-source project, not affiliated with Anthropic, SnapTrade, E*Trade, or any brokerage or data provider. Nothing here is financial, tax, or legal advice; see [Safety and disclaimer](#safety-and-disclaimer).
 
 ## What you can ask
@@ -59,41 +57,6 @@ Installing from a git checkout, scripted installs, and where settings live are c
 - **Analysis, not advice.** The decision is yours. A model can still stray from its instructions, so treat what it says as analysis to check.
 - **Local files.** Your keys and records stay in files on your machine. This project runs no server and has no account of its own. See [what leaves your machine](#what-leaves-your-machine).
 
-Skills that produce a report publish an interactive page as a private Artifact on your claude.ai account, with sortable tables, charts, and light and dark themes. When the session has no Artifact tool (a model from another provider, for example), the same page is saved as an HTML file in the data directory and opened in your browser. You can ask for the answer in chat instead.
-
-<details>
-<summary><b>Sample pages</b> (a made-up household, rendered from the fixtures in <a href="docs/samples">docs/samples</a>)</summary>
-
-**Risk and stress test**: volatility, beta, drawdown, VaR, crash replays
-
-![Risk and stress test for a sample household](docs/images/risk-analysis.png)
-
-**Valuation**: margin of safety by method, DCF with a growth sensitivity grid
-
-![Valuation page for COST with invented financials](docs/images/valuation.png)
-
-**Retirement projection**: Monte Carlo success odds, nest egg required
-
-![Retirement projection for a sample household](docs/images/retirement.png)
-
-**Market flows**: futures positioning by trader class, sector fund flows, the S&P 500 against its long averages
-
-![Market flows page with invented positioning and prices](docs/images/market-flows.png)
-
-**Rebalancing plan**: drift against bands, contribution routing, tax-aware trade list
-
-![Rebalancing plan for a sample household](docs/images/rebalancing.png)
-
-**Fixed income**: what a bond fund earns if held, and what a rate move does
-
-![Fixed income page for a sample bond fund](docs/images/fixed-income.png)
-
-**Spending review**: category drill-down, monthly cash flow, what changed
-
-![Spending review for a sample month](docs/images/spending.png)
-
-</details>
-
 ## Skills
 
 23 skills, all installed. You do not need to call them by name; ask a question and Claude picks the right one. To call one directly, see [Slash commands](#slash-commands). **key** means a SnapTrade or E*Trade key. **EDGAR** means an SEC contact address in `EDGAR_USER_AGENT`.
@@ -126,7 +89,58 @@ Skills that produce a report publish an interactive page as a private Artifact o
 
 `trade-journal` is an extra that is on by default and adds a confirmation step to every buy. `financial-education` and suggested follow-up questions are extras you turn on. Every script behind the skills is listed in [docs/scripts.md](docs/scripts.md).
 
-### Slash commands
+## Interactive Pages
+
+Skills that produce a report publish an interactive page as a private Artifact on your claude.ai account, with sortable tables, charts, and light and dark themes. When the session has no Artifact tool (a model from another provider, for example), the same page is saved as an HTML file in the data directory and opened in your browser. You can ask for the answer in chat instead.
+
+<b>Sample Portfolio Brief</b>
+![Portfolio brief for a sample household](docs/images/portfolio-brief.png)
+
+<details>
+<summary><b>More sample pages</b> (a made-up household, rendered from the fixtures in <a href="docs/samples">docs/samples</a>)</summary>
+
+**Risk and stress test**: volatility, beta, drawdown, VaR, crash replays
+
+![Risk and stress test for a sample household](docs/images/risk-analysis.png)
+
+**Valuation**: margin of safety by method, DCF with a growth sensitivity grid
+
+![Valuation page for COST with invented financials](docs/images/valuation.png)
+
+**Retirement projection**: Monte Carlo success odds, nest egg required
+
+![Retirement projection for a sample household](docs/images/retirement.png)
+
+**Market flows**: futures positioning by trader class, sector fund flows, the S&P 500 against its long averages
+
+![Market flows page with invented positioning and prices](docs/images/market-flows.png)
+
+**Rebalancing plan**: drift against bands, contribution routing, tax-aware trade list
+
+![Rebalancing plan for a sample household](docs/images/rebalancing.png)
+
+**Fixed income**: what a bond fund earns if held, and what a rate move does
+
+![Fixed income page for a sample bond fund](docs/images/fixed-income.png)
+
+**Spending review**: category drill-down, monthly cash flow, what changed
+
+![Spending review for a sample month](docs/images/spending.png)
+
+</details>
+
+## Deep research modes
+
+Two modes go beyond the scripted answers. Research subagents work through filings, primary sources, and the news, so a run takes minutes and uses much more of your Claude usage than an ordinary question.
+
+| Mode | Ask | Subagents |
+|---|---|---|
+| Deep valuation | *"Do a deep dive on PHM: what has to go right?"* | 8 to 11 |
+| Deep picker | *"Find me the best opportunities right now."* | 25 to 35 |
+
+Scripts still do the math and every claim carries a source and date, but the scenarios are the model's judgment. Saved results can be re-checked later without rerunning the research ("how are my picks doing?"). Details, the deep picker's test, and re-checks are in [docs/deep-research.md](docs/deep-research.md).
+
+## Slash commands
 
 Every skill is also a slash command: `/second-opinion:` plus the skill name, as in `/second-opinion:market-analysis`. Add a question after it, or send the command on its own for the skill's default:
 
@@ -147,17 +161,6 @@ Every skill is also a slash command: `/second-opinion:` plus the skill name, as 
 | `/second-opinion:spending` | The latest month's spending review |
 
 `valuation`, `options`, `trading`, `fundamental-research`, `real-estate` and `statement-import` need something to work on, so on their own they ask one question first, such as which ticker. `get-started` runs the first-run setup, or, once you have a profile, offers to revisit it with your current answers shown.
-
-## Deep research
-
-Two modes go beyond the scripted answers. Research subagents work through filings, primary sources, and the news, so a run takes minutes and uses much more of your Claude usage than an ordinary question.
-
-| Mode | Ask | Subagents |
-|---|---|---|
-| Deep valuation | *"Do a deep dive on PHM: what has to go right?"* | 8 to 11 |
-| Deep picker | *"Find me the best opportunities right now."* | 25 to 35 |
-
-Scripts still do the math and every claim carries a source and date, but the scenarios are the model's judgment. Saved results can be re-checked later without rerunning the research ("how are my picks doing?"). Details, the deep picker's test, and re-checks are in [docs/deep-research.md](docs/deep-research.md).
 
 ## What leaves your machine
 
