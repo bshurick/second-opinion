@@ -64,6 +64,48 @@ from second_opinion.errors import ApiError, InvalidInput  # noqa: E402
 WATCHLIST_FILE = "watchlist.json"
 LAST_CHECK_FILE = "watchlist-last-check.json"
 
+# Plain-language titles for the rule types. A rule may carry its own ``label`` (a pick writes one);
+# that label wins, so an alert reads as what it watches for rather than as a store field name.
+RULE_TITLES = {
+    "price_above": "Price at or above",
+    "price_below": "Price at or below",
+    "day_move": "Daily move",
+    "from_added": "Change since purchase",
+    "drawdown": "Drawdown from the high",
+    "near_52w_high": "Near the 52-week high",
+    "ma_cross": "Moving-average cross",
+    "volume_spike": "Volume spike",
+}
+
+
+def rule_title(rule: dict) -> str:
+    """A plain-language title for a rule: its own label, else its type with the value that triggers it."""
+    label = rule.get("label")
+    if label:
+        return str(label)
+    kind, value = rule.get("type"), rule.get("value")
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return RULE_TITLES.get(kind, str(kind))
+    if kind == "price_above":
+        return f"Price at or above {number:.2f}"
+    if kind == "price_below":
+        return f"Price at or below {number:.2f}"
+    if kind == "from_added":
+        return f"{number:+.1%} since purchase"
+    if kind == "day_move":
+        return f"Daily move of {abs(number):.1%}"
+    if kind == "drawdown":
+        return f"Drawdown of {abs(number):.1%}"
+    if kind == "near_52w_high":
+        return f"Within {abs(number):.1%} of the 52-week high"
+    if kind == "ma_cross":
+        return "Golden cross" if number == 1 else "Death cross"
+    if kind == "volume_spike":
+        return f"Volume {number:.1f}x its usual"
+    return RULE_TITLES.get(kind, str(kind))
+
 
 class _Parser(argparse.ArgumentParser):
     def error(self, message: str) -> None:  # type: ignore[override]
@@ -91,7 +133,14 @@ def last_check_path() -> Path:
     return ledger.ledger_path().parent / LAST_CHECK_FILE
 
 
-def upsert_rule(symbol: str, rule_type: str, value: float, note: str | None = None, added_price: float | None = None) -> dict:
+def upsert_rule(
+    symbol: str,
+    rule_type: str,
+    value: float,
+    note: str | None = None,
+    added_price: float | None = None,
+    label: str | None = None,
+) -> dict:
     """Create the entry if needed and replace its rule of ``rule_type`` (used by the trade-journal's planned adds)."""
     symbol = brokerage.validate_symbol(symbol)
     if rule_type not in alerts._TYPES:
@@ -103,9 +152,24 @@ def upsert_rule(symbol: str, rule_type: str, value: float, note: str | None = No
         book["watchlist"].append(entry)
     elif note:
         entry["note"] = note
-    entry["rules"] = [x for x in entry.get("rules") or [] if x.get("type") != rule_type] + [{"type": rule_type, "value": float(value)}]
+    rule: dict = {"type": rule_type, "value": float(value)}
+    if label:
+        rule["label"] = label
+    entry["rules"] = [x for x in entry.get("rules") or [] if x.get("type") != rule_type] + [rule]
     path = save(book)
     return {"entry": entry, "count": len(book["watchlist"]), "watchlist_path": str(path)}
+
+
+def remove_rule(symbol: str, rule_type: str) -> dict:
+    """Remove one rule type from an entry and leave the rest of it alone."""
+    book = load()
+    entry = next((w for w in book["watchlist"] if w.get("symbol") == symbol), None)
+    if entry is None:
+        return {"removed": False, "count": len(book["watchlist"])}
+    before = len(entry.get("rules") or [])
+    entry["rules"] = [r for r in entry.get("rules") or [] if r.get("type") != rule_type]
+    save(book)
+    return {"removed": len(entry["rules"]) < before, "count": len(book["watchlist"])}
 
 
 def save(book: dict) -> Path:
@@ -351,9 +415,9 @@ def summary_text(saved: dict | None, today: date | None = None) -> str:
     else:
         lines.append("  No new alerts.")
     if other:
-        lines.append("  (" + "; ".join(f"{t.get('symbol')} {t.get('type')} {t.get('state')}" for t in other) + ")")
+        lines.append("  (" + "; ".join(f"{t.get('symbol')} {rule_title(t)} {t.get('state')}" for t in other) + ")")
     for w in saved.get("watchlist") or []:
-        waiting = ", ".join(f"{r.get('type')} {r.get('value')} (now {r.get('current')})" for r in w.get("untriggered") or [])
+        waiting = ", ".join(f"{rule_title(r)} (now {r.get('current')})" for r in w.get("untriggered") or [])
         lines.append(
             f"  {w.get('symbol')} {w.get('price')} day {_pct(w.get('day_change_pct'))}, since added {_pct(w.get('since_added_pct'))}, "
             f"from 52w high {_pct(w.get('from_52w_high'))}; waiting: {waiting or 'none'}"

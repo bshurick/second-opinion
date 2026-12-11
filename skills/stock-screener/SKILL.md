@@ -271,7 +271,7 @@ Run with the Bash tool. Scripts print JSON.
 | `gate.py` | The deep picker's gate: `pass`, `pass_flagged` or `fail` per finalist, with reasons. The downside rule for a value run, the best-case rule for a growth run (`profile`, `min_upside`). A stress or reference label counts only with the evidence for it (`label_policy`: `strict` by default, `legacy` to trust the labels); what it ignored is reported in `unsupported_labels`. `pick_assemble.py` runs it. |
 | `render_pick.py` | The deep picker's page: picks, near misses, funnel, industry map, candidates in the selection record's order (a finalist's #N, and why each name was or was not chosen), flags. `pick_assemble.py` runs it. |
 | `sentiment.py` | Per symbol, FINRA daily short-sale volume (not short interest), dated Yahoo headlines and `analysts` (Yahoo's price targets, rating counts, rating actions and estimates), with flags when a part is missing. `cards.py` runs it into each pack. |
-| `picks.py` | The saved picks: save a deep or light baseline, list, remove, `check` one against its baseline (`--record` keeps the result; `--release` uses an earnings release before the 10-Q), and `due`. `save-deep` also sets a watchlist alert at the valuation's worst-case value, `remove` takes it off, and `sync-watchlist` sets it for every deep pick. |
+| `picks.py` | The saved picks: save a deep or light baseline, list, remove, `check` one against its baseline (`--record` keeps the result; `--release` uses an earnings release before the 10-Q), and `due`. `save-deep` also sets two labelled watchlist alerts — a 10% drop from the price the pick was added at, and the price reaching the central value — `remove` takes them off, and `sync-watchlist` sets them for every deep pick. |
 | `track_math.py` | The re-check arithmetic `picks.py check` runs. Its docstring is the contract. |
 
 | Exit code | Meaning | What to show |
@@ -404,7 +404,7 @@ The scripts do the fetching and the file assembly. Do not write `macro.md`, `poo
 1. Run `picks.py list`. When it is empty, say re-checks start from a saved pick, and stop.
    - When a brokerage is connected, compare the list with today's holdings (portfolio-analysis's `brief.py --no-headlines` when there is no read from today). Name held single stocks that are not saved picks, and offer to save the ones with a published deep page.
    - When the person names a pick that is not saved and its deep page was published, read the page with the Artifact tool and save its HTML to `DIR/deep-SYM.html`.
-   - Then run `picks.py save-deep SYM --page DIR/deep-SYM.html --source <link>`, with `--added-price` from their cost when they hold it. Say in one line what the save did on the watchlist: the alert price from `watchlist_rule`, or the `watchlist_kept` or `watchlist_error` message.
+   - Then run `picks.py save-deep SYM --page DIR/deep-SYM.html --source <link>`, with `--added-price` from their cost when they hold it. Say in one line what the save did on the watchlist: the two alert levels from `watchlist_rules`, or the `watchlist_kept` or `watchlist_error` message.
 2. Without a named pick, run `picks.py due` and re-check the due ones. Re-check every pick when the person asks for all of them.
 3. For each pick, run `picks.py check SYM`.
    - When every metric sits far from every scenario in the same direction, look at the model's segments first. Leave out a segment the company does not report yet (`--exclude`).

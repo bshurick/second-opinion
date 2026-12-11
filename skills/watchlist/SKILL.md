@@ -20,8 +20,8 @@ Maintains the user's watchlist and checks their alert rules on demand. The rules
   | `snoozed` | Inside a snooze window. |
 
   `summary.newly_triggered_symbols` counts the `new` ones.
-- **Saved picks.** The stock-screener's pick store puts every deep pick on the watchlist with a `price_below` rule at its valuation's worst-case value: the lowest scenario value, leaving out stress tests and reference scenarios. Its note reads "deep pick; alert at worst-case value …".
-  - Saving the pick again moves the rule, and removing the pick takes it off. `picks.py sync-watchlist` restores the rule for every pick.
+- **Saved picks.** The stock-screener's pick store puts every deep pick on the watchlist with two labelled alerts: a `from_added` rule at -10% ("Dropped 10% since purchase") and a `price_above` rule at the valuation's central value ("Price reached central value"). Its note reads "deep pick; alerts at 10% below your purchase price and at the central value …".
+  - Saving the pick again moves both rules, and removing the pick takes them off. `picks.py sync-watchlist` restores them for every pick.
 - **Session start.** Once a watchlist exists, the plugin's session-start hook prints the last saved check when a session opens.
 - **Other skills.** Analysis of a symbol belongs to trading, valuation or fundamental-research. Orders belong to portfolio-analysis. Holdings belong to portfolio-analysis.
 
@@ -108,9 +108,9 @@ Pick the case that matches the request.
 - Seen: run `ack SYMBOL [RULE_TYPE]`.
 - Quiet: run `snooze SYMBOL DAYS`.
 
-**A triggered rule's note holds "deep pick; alert at worst-case value"**
+**A triggered rule carries the label "Dropped 10% since purchase" or "Price reached central value"**
 
-The pick store wrote that rule. Say the price is below the lowest scenario value of the saved deep valuation, and give the valuation date from the note. Name both readings: the market prices in an outcome worse than every scenario, or the valuation is out of date. Point to "re-check my picks" in the stock-screener skill.
+The pick store wrote that rule. A 10% drop means the position is a tenth below the price the pick was added at. A price at the central value means the market has reached the valuation's central case, where that case offers no upside. Give the valuation date from the note. Point to "re-check my picks" in the stock-screener skill.
 
 **A triggered rule's note begins with `journal j-...`**
 

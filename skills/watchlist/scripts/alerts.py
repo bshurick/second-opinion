@@ -242,6 +242,7 @@ def run_alerts(params: dict) -> dict:
             rule = {
                 "type": r["type"],
                 "value": float(r["value"]),
+                "label": r.get("label"),
                 "_high": high,
                 "_closes": sym_closes,
                 "_volumes": sym_volumes,
@@ -254,14 +255,15 @@ def run_alerts(params: dict) -> dict:
                     {
                         "type": rule["type"],
                         "value": rule["value"],
+                        "label": rule.get("label"),
                         "current": _r4(current),
                         "message": message,
                     }
                 )
-                flat.append({"symbol": sym, "type": rule["type"], "message": message})
+                flat.append({"symbol": sym, "type": rule["type"], "label": rule.get("label"), "message": message})
             else:
                 untriggered.append(
-                    {"type": rule["type"], "value": rule["value"], "current": _r4(current)}
+                    {"type": rule["type"], "value": rule["value"], "label": rule.get("label"), "current": _r4(current)}
                 )
         if price is None:
             missing.append(sym)

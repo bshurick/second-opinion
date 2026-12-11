@@ -245,7 +245,7 @@ def test_check_persists_the_last_result_and_summary_prints_text(data_dir, yahoo,
     aapl = next(line for line in lines if line.startswith("  AAPL 148.0"))
     assert "day -7.5%" in aapl and "since added -12.9%" in aapl and "from 52w high -26.0%" in aapl and "waiting: none" in aapl
     msft = next(line for line in lines if line.startswith("  MSFT 510.0"))
-    assert "waiting: price_above 600.0 (now 510.0)" in msft
+    assert "waiting: Price at or above 600.00 (now 510.0)" in msft
     assert not any("next earnings" in line for line in lines)
 
 
@@ -253,7 +253,7 @@ def test_summary_text_renders_events_flags_and_seen_states(data_dir, capsys) -> 
     script = load_script("watchlist/scripts/watchlist.py")
     saved = {
         "as_of": "2026-09-04",
-        "triggered": [{"symbol": "AAPL", "type": "price_below", "state": "still", "message": "AAPL 148 below 150"}],
+        "triggered": [{"symbol": "AAPL", "type": "price_below", "value": 150.0, "state": "still", "message": "AAPL 148 below 150"}],
         "watchlist": [{"symbol": "AAPL", "price": 148.0, "day_change_pct": None, "since_added_pct": -0.1294, "from_52w_high": None, "untriggered": []}],
         "events": [{"symbol": "AAPL", "next_earnings": "2026-09-08", "next_ex_dividend": None, "earnings_in_5_days": True}],
         "flags": [{"code": "NO_QUOTE", "message": "no quote for TSLA"}],
@@ -262,7 +262,7 @@ def test_summary_text_renders_events_flags_and_seen_states(data_dir, capsys) -> 
     assert text.split("\n") == [
         "Watchlist check as of 2026-09-04 (today):",
         "  No new alerts.",
-        "  (AAPL price_below still)",
+        "  (AAPL Price at or below 150.00 still)",
         "  AAPL 148.0 day n/a, since added -12.9%, from 52w high n/a; waiting: none",
         "  AAPL next earnings 2026-09-08 (within 5 trading days); next ex-dividend None",
         "  flag: no quote for TSLA",

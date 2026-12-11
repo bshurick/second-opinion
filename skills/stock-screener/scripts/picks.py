@@ -75,17 +75,18 @@ and ``check`` on a light pick exits 2 (DEEP_VALUATION_NEEDED). ``list`` marks ea
 reading EDGAR for them, and ``summary`` names them on one line. Unreadable settings exit 5, except in
 ``summary``, which reads as standard depth. Switching back to standard restores the light behaviour.
 
-Watchlist: ``save-deep`` puts the pick on the watchlist (when that skill is installed) with a
-``price_below`` rule at the valuation's worst-case value: the lowest value per share among the
-central scenario and those that are neither a stress test nor a reference. Saving again moves the
-rule to the new valuation's value. A ``price_below`` rule the pick did not write (the person's own,
-or a trade-journal planned add) is left alone and reported as ``watchlist_kept``. ``remove`` takes
-the pick's rule and note back off the watchlist and drops the entry when nothing else is on it.
-``sync-watchlist`` does the same as ``save-deep`` for every saved deep pick. A failing watchlist
-step never fails the command; it is reported as ``watchlist_error``.
+Watchlist: ``save-deep`` puts the pick on the watchlist (when that skill is installed) with two
+alerts, each carrying a plain-language label: a ``from_added`` rule at -10% ("Dropped 10% since
+purchase") and a ``price_above`` rule at the central value ("Price reached central value", the
+point where the central case offers no upside). Saving again moves both rules to the new valuation.
+A rule of a type the pick writes but did not author (the person's own, or a trade-journal planned
+add) is left alone and reported as ``watchlist_kept``. ``remove`` takes the pick's rules and note
+back off the watchlist and drops the entry when nothing else is on it. ``sync-watchlist`` does the
+same as ``save-deep`` for every saved deep pick. A failing watchlist step never fails the command;
+it is reported as ``watchlist_error``.
 
 Output (JSON, except summary): save-* {"pick", "baseline_path"} (save-deep adds "flags" and one of
-"watchlist_rule", "watchlist_kept" or "watchlist_error"); remove {"removed", "count", "watchlist"};
+"watchlist_rules", "watchlist_kept" or "watchlist_error"); remove {"removed", "count", "watchlist"};
 sync-watchlist {"synced", "kept", "errors"}; list {"picks"}; check {"symbol",
 "kind", "pick", "since_added", "actuals", "result", "recorded"}; due {"due": [{"symbol",
 "reasons"}], "not_due", "flags", "needs_deep_valuation"}. Exit codes: 0, 2 (bad input, unknown pick, a page without
@@ -114,8 +115,16 @@ BASELINE_DIR = "picks"
 WATCHLIST_LAST_CHECK = "watchlist-last-check.json"
 FUNDAMENTALS_SCRIPT = _HERE.parents[1] / "fundamental-research" / "scripts" / "fundamentals.py"
 WATCHLIST_SCRIPTS = _HERE.parents[1] / "watchlist" / "scripts"
-# The sentence a pick writes into its watchlist note. It marks the price_below rule as the pick's own.
-WATCH_NOTE_RE = re.compile(r"deep pick; alert at worst-case value \$[\d.]+ \(central \$[\d.]+, valuation \d{4}-\d{2}-\d{2}\)")
+# The sentence a pick writes into its watchlist note. It marks the pick's rules as the pick's own.
+# The first pattern is the current note; the second is the note written before 2026-12-10, so an
+# older entry is migrated when the pick is saved again.
+LEGACY_WATCH_NOTE_RE = re.compile(r"deep pick; alert at worst-case value \$[\d.]+ \(central \$[\d.]+, valuation \d{4}-\d{2}-\d{2}\)")
+WATCH_NOTE_RE = re.compile(
+    r"deep pick; alerts at 10% below your purchase price and at the central value \$[\d.]+ \(valuation \d{4}-\d{2}-\d{2}\)"
+    r"|deep pick; alert at worst-case value \$[\d.]+ \(central \$[\d.]+, valuation \d{4}-\d{2}-\d{2}\)"
+)
+WATCH_DOWN_LABEL = "Dropped 10% since purchase"
+WATCH_UP_LABEL = "Price reached central value"
 DEFAULT_MOVE = 0.15
 TTM_SPAN = (250, 300)  # days between the first and last period ends of four consecutive quarters
 YEAR_TOLERANCE = 15
@@ -249,8 +258,21 @@ def _watchlist():
     return watchlist
 
 
+def _pick_note_mark(central: float, as_of: str) -> str:
+    return (
+        f"deep pick; alerts at 10% below your purchase price and at the central value "
+        f"${central:.2f} (valuation {as_of})"
+    )
+
+
+def _merge_note(old: str, mark: str) -> str:
+    if WATCH_NOTE_RE.search(old):
+        return WATCH_NOTE_RE.sub(mark, old)
+    return f"{old.rstrip('. ')}. {mark}" if old.strip() else mark
+
+
 def watch_pick(pick: dict, baseline: dict) -> dict:
-    """Put a deep pick on the watchlist with a price_below rule at its worst-case value. Never raises."""
+    """Put a deep pick on the watchlist with its two labelled alerts. Never raises."""
     try:
         levels = worst_case(baseline)
         if levels is None:
@@ -258,23 +280,47 @@ def watch_pick(pick: dict, baseline: dict) -> dict:
         wl = _watchlist()
         if wl is None:
             return {"watchlist_error": "watchlist skill not installed; the pick is saved without a price alert"}
-        symbol, (worst, central) = pick["symbol"], levels
+        symbol = pick["symbol"]
+        _worst, central = levels
+        as_of = str(baseline.get("as_of"))
         entry = next((w for w in wl.load()["watchlist"] if w.get("symbol") == symbol), None)
         old = (entry or {}).get("note") or ""
-        own = next((r for r in (entry or {}).get("rules") or [] if r.get("type") == "price_below"), None)
-        if own is not None and not WATCH_NOTE_RE.search(old):
-            return {"watchlist_kept": {"symbol": symbol, "type": "price_below", "value": own.get("value"),
-                                       "message": f"{symbol} already has its own price_below rule at {own.get('value')}; the pick's worst-case value is {worst:.2f}"}}
-        mark = f"deep pick; alert at worst-case value ${worst:.2f} (central ${central:.2f}, valuation {baseline.get('as_of')})"
-        note = WATCH_NOTE_RE.sub(lambda _m: mark, old) if WATCH_NOTE_RE.search(old) else f"{old.rstrip('. ')}. {mark}" if old.strip() else mark
-        saved = wl.upsert_rule(symbol, "price_below", worst, note=note, added_price=pick.get("added_price"))
-        return {"watchlist_rule": {"symbol": symbol, "type": "price_below", "value": worst, "note": note, "watchlist_path": saved["watchlist_path"]}}
+        owns = bool(WATCH_NOTE_RE.search(old))
+        rules = (entry or {}).get("rules") or []
+        note = _merge_note(old, _pick_note_mark(central, as_of))
+        written, kept = [], []
+        path = str(wl.watchlist_path())
+        for rule_type, value, label in (
+            ("from_added", -0.10, WATCH_DOWN_LABEL),
+            ("price_above", central, WATCH_UP_LABEL),
+        ):
+            own = next((r for r in rules if r.get("type") == rule_type), None)
+            if own is not None and not owns:
+                kept.append({
+                    "type": rule_type,
+                    "value": own.get("value"),
+                    "message": f"{symbol} already has its own {rule_type} rule at {own.get('value')}; '{label}' would be {value}",
+                })
+                continue
+            saved = wl.upsert_rule(symbol, rule_type, value, note=note, added_price=pick.get("added_price"), label=label)
+            written.append({"symbol": symbol, "type": rule_type, "value": value, "label": label})
+            path = saved["watchlist_path"]
+        if LEGACY_WATCH_NOTE_RE.search(old):
+            wl.remove_rule(symbol, "price_below")  # the pre-2026-12-10 default, owned by the old pick note
+        out: dict = {}
+        if written:
+            out["watchlist_rules"] = written
+            out["watchlist_note"] = note
+            out["watchlist_path"] = path
+        if kept:
+            out["watchlist_kept"] = kept
+        return out
     except Exception as exc:  # noqa: BLE001 - the pick is already saved
         return {"watchlist_error": f"{exc.__class__.__name__}: {exc}"}
 
 
 def unwatch_pick(symbol: str) -> dict:
-    """Take a removed pick's rule and note off the watchlist; drop the entry when nothing else is on it. Never raises."""
+    """Take a removed pick's rules and note off the watchlist; drop the entry when nothing else is on it. Never raises."""
     try:
         wl = _watchlist()
         if wl is None:
@@ -286,7 +332,13 @@ def unwatch_pick(symbol: str) -> dict:
         note = entry.get("note") or ""
         if not WATCH_NOTE_RE.search(note):
             return {"status": "kept", "message": f"{symbol} stays on the watchlist: its entry was not written by the pick"}
-        entry["rules"] = [r for r in entry.get("rules") or [] if r.get("type") != "price_below"]
+        ours = {"from_added": WATCH_DOWN_LABEL, "price_above": WATCH_UP_LABEL}
+        legacy = bool(LEGACY_WATCH_NOTE_RE.search(note))
+        entry["rules"] = [
+            r for r in entry.get("rules") or []
+            if not (legacy and r.get("type") == "price_below")
+            and not (r.get("type") in ours and r.get("label") == ours[r.get("type")])
+        ]
         entry["note"] = WATCH_NOTE_RE.sub("", note).strip(" .") or None
         if entry["note"] is None and not entry["rules"]:
             book["watchlist"] = [w for w in book["watchlist"] if w is not entry]
@@ -307,10 +359,11 @@ def _sync_watchlist() -> dict:
             res = watch_pick(pick, load_baseline(pick))
         except InvalidInput as exc:
             res = {"watchlist_error": str(exc)}
-        if "watchlist_rule" in res:
-            out["synced"].append({k: res["watchlist_rule"][k] for k in ("symbol", "value", "note")})
+        if "watchlist_rules" in res:
+            out["synced"].append({"symbol": pick["symbol"], "rules": res["watchlist_rules"]})
+            out["kept"].extend(res.get("watchlist_kept") or [])
         elif "watchlist_kept" in res:
-            out["kept"].append(res["watchlist_kept"])
+            out["kept"].extend(res["watchlist_kept"])
         elif "watchlist_error" in res:
             out["errors"].append({"symbol": pick["symbol"], "error": res["watchlist_error"]})
     return out

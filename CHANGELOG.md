@@ -1,3 +1,11 @@
+## 1.24.0
+
+- watchlist: a deep pick now gets two alerts, each with a plain-language label: "Dropped 10% since
+  purchase" (`from_added -0.10`) and "Price reached central value" (`price_above` at the central
+  value). Saving the pick again moves both; `remove` takes both off; `sync-watchlist` restores both.
+  A rule of the same type the person wrote is left alone and reported in `watchlist_kept`.
+- watchlist: `summary_text` and alert output show a rule's label (or a plain title such as "Price at
+  or above 152.47") instead of the store's field name, and `upsert_rule` accepts a `label`.
 # Changelog
 
 ## 1.23.0
