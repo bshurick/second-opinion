@@ -150,7 +150,24 @@ Output JSON contract (stdout)::
                                                        # yields null rather than a page that looks
                                                        # sectorized but is not
         "sectors": {SectorName: {weight, direct, via_funds,
-                                  funds: [{symbol, weight}]}},
+                                  funds: [{symbol, weight}],
+                                  performance: {market_value, weight, day_change, day_change_pct,
+                                                cost_basis, unrealized_pnl, unrealized_pnl_pct,
+                                                holdings: [{symbol, name, market_value,
+                                                            day_change, day_change_pct,
+                                                            unrealized_pnl,
+                                                            unrealized_pnl_pct}]}}},
+                                                       # performance sums the stocks held
+                                                       # directly in the sector (not the funds
+                                                       # looked through: a fund's day move is not
+                                                       # split by sector); day_change_pct is over
+                                                       # the quoted value at the previous close,
+                                                       # unrealized_pnl_pct over the cost of the
+                                                       # holdings that have one; null when none
+                                                       # is quoted / none has a cost basis
+        "funds_and_other_performance": {...} | null,   # the same shape, for every non-cash
+                                                       # position not held directly in a sector
+                                                       # (funds, bond funds, stocks with no sector)
                                                        # weights are fractions of total_value;
                                                        # "direct" and "via_funds" are rounded
                                                        # first and "weight" is their sum, so the
@@ -957,7 +974,36 @@ def run_summary(params: dict) -> dict:
         return _ratio(v / total_value) if total_value > 0 else 0.0
 
     def _sector_entry(by_exposure: dict[str, dict[str, Any]], sector: str) -> dict[str, Any]:
-        return by_exposure.setdefault(sector, {"direct": 0.0, "via_funds": 0.0, "funds": {}})
+        return by_exposure.setdefault(sector, {"direct": 0.0, "via_funds": 0.0, "funds": {}, "symbols": []})
+
+    pos_by_symbol = {p["symbol"]: p for p in positions}
+
+    def _performance(symbols: list[str]) -> dict[str, Any]:
+        """Today's move and the gain against cost for a group of positions, summed from the
+        positions' own figures: day_change_pct over the quoted value at the previous close,
+        unrealized_pnl_pct over the cost of the positions that have a cost basis."""
+        rows = [pos_by_symbol[s] for s in symbols if s in pos_by_symbol]
+        quoted = [p for p in rows if p["day_change"] is not None and p["market_value"] is not None]
+        day = sum(p["day_change"] for p in quoted)
+        day_base = sum(p["market_value"] for p in quoted) - day
+        costed = [p for p in rows if p["cost_basis"] is not None and p["unrealized_pnl"] is not None]
+        cost = sum(p["cost_basis"] for p in costed)
+        pnl = sum(p["unrealized_pnl"] for p in costed)
+        mv_sum = sum(p["market_value"] or 0.0 for p in rows)
+        return {
+            "market_value": _money(mv_sum),
+            "weight": _wt(mv_sum),
+            "day_change": _money(day) if quoted else None,
+            "day_change_pct": _ratio(day / day_base) if quoted and day_base > 0 else None,
+            "cost_basis": _money(cost) if costed else None,
+            "unrealized_pnl": _money(pnl) if costed else None,
+            "unrealized_pnl_pct": _ratio(pnl / cost) if costed and cost > 0 else None,
+            "holdings": [
+                {k: p[k] for k in ("symbol", "name", "market_value", "day_change", "day_change_pct",
+                                   "unrealized_pnl", "unrealized_pnl_pct")}
+                for p in sorted(rows, key=lambda p: (-(p["market_value"] or 0.0), p["symbol"]))
+            ],
+        }
 
     def _is_sectorizable(symbol: str) -> bool:
         """Whether a symbol has enough data to ever land somewhere other than a generic
@@ -985,6 +1031,7 @@ def run_summary(params: dict) -> dict:
         equity_value = 0.0
         looked_through: list[str] = []
         missing_data: list[str] = []
+        other_symbols: list[str] = []  # non-cash positions not held directly in a sector
         # (symbol, fraction of ITS OWN equity sleeve left unattributed)
         partial_lookthrough: list[tuple[str, float]] = []
         for r in priced:
@@ -1014,10 +1061,13 @@ def run_summary(params: dict) -> dict:
                 if sector and sector != "Unknown":
                     entry = _sector_entry(by_exposure, sector)
                     entry["direct"] += mv
+                    entry["symbols"].append(symbol)
                     equity_value += mv
                 else:
                     unknown_stocks_value += mv
+                    other_symbols.append(symbol)
                 continue
+            other_symbols.append(symbol)  # a fund, or anything not held directly in one sector
             # A fund with fund_sectors data, or a proxied holding -- both looked-through the same
             # way, regardless of what quote type Yahoo reported for the position itself.
             fund_sectors = info.get("fund_sectors") if (cls == "fund" or proxy) else None
@@ -1113,9 +1163,11 @@ def run_summary(params: dict) -> dict:
                         :_TOP_FUNDS_PER_SECTOR
                     ]
                 ],
+                "performance": _performance(v["symbols"]),
             }
         sector_exposure = {
             "sectors": sectors_out,
+            "funds_and_other_performance": _performance(other_symbols) if other_symbols else None,
             "equity_share": _wt(equity_value),
             "not_sectorized": {
                 "bonds_and_cash": _wt(bonds_and_cash_value),

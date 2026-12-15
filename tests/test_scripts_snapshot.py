@@ -867,6 +867,47 @@ def test_summary_sector_exposure_looks_through_funds(capsys, monkeypatch) -> Non
     assert abs(total_frac - 1.0) < 0.001
 
 
+def test_summary_sector_performance_sums_direct_holdings(capsys, monkeypatch) -> None:
+    import io
+    import json
+    import sys
+
+    payload = {
+        "accounts": [{"account_id": "a", "cash": 100.0, "positions": [
+            {"symbol": "AAPL", "units": 10, "price": 110.0, "average_purchase_price": 100.0},
+            {"symbol": "MSFT", "units": 2, "price": 200.0, "average_purchase_price": 250.0},
+            {"symbol": "XOM", "units": 5, "price": 100.0},  # no cost basis
+            {"symbol": "VTI", "units": 4, "price": 250.0, "average_purchase_price": 200.0},
+        ]}],
+        "prices": {"AAPL": {"price": 110.0}, "MSFT": {"price": 200.0}, "XOM": {"price": 100.0}, "VTI": {"price": 250.0}},
+        "quotes": {"AAPL": {"previous_close": 100.0}, "MSFT": {"previous_close": 200.0},
+                   "VTI": {"previous_close": 250.0}},
+        "asset_info": {
+            "AAPL": {"quote_type": "EQUITY", "sector": "Technology"},
+            "MSFT": {"quote_type": "EQUITY", "sector": "Technology"},
+            "XOM": {"quote_type": "EQUITY", "sector": "Energy"},
+            "VTI": {"quote_type": "ETF", "fund_sectors": {"technology": 0.5, "energy": 0.5},
+                    "fund_asset_classes": {"stockPosition": 1.0}},
+        },
+    }
+    monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps(payload)))
+    load_script("portfolio-analysis/scripts/summary.py").main()
+    se = json.loads(capsys.readouterr().out)["sector_exposure"]
+    tech = se["sectors"]["Technology"]["performance"]
+    # AAPL +100 today on a 1000 base, MSFT flat: +100 on 1400 at the previous close
+    assert tech["day_change"] == 100.0 and tech["day_change_pct"] == round(100 / 1400, 4)
+    # AAPL +100 on 1000 cost, MSFT -100 on 500 cost
+    assert tech["unrealized_pnl"] == 0.0 and tech["cost_basis"] == 1500.0 and tech["unrealized_pnl_pct"] == 0.0
+    assert [h["symbol"] for h in tech["holdings"]] == ["AAPL", "MSFT"]  # VTI's slice is not a holding here
+    energy = se["sectors"]["Energy"]["performance"]
+    # XOM has no quote and no cost basis: nothing to report, but it is still listed
+    assert energy["day_change"] is None and energy["unrealized_pnl"] is None
+    assert [h["symbol"] for h in energy["holdings"]] == ["XOM"] and energy["market_value"] == 500.0
+    funds = se["funds_and_other_performance"]
+    assert [h["symbol"] for h in funds["holdings"]] == ["VTI"]
+    assert funds["day_change"] == 0.0 and funds["unrealized_pnl"] == 200.0 and funds["unrealized_pnl_pct"] == 0.25
+
+
 def test_summary_sector_exposure_flags_funds_without_data(capsys, monkeypatch) -> None:
     import io
     import json
@@ -1727,12 +1768,12 @@ def test_render_sector_exposure_subtitle_and_fallback(tmp_path, capsys) -> None:
     html = out.read_text()
     assert rc == 0
     assert "const SE = D.sector_exposure;" in html
-    assert "let sub = `Looks through ${looked.length} funds`" in html
+    assert "let sub = `Exposure looks through ${looked.length} funds`" in html
     assert "(proxied > 0 ? ` (${proxied} via proxy)` : '')" in html
     assert "const proxied = looked.filter(s => s.indexOf(' (via ') !== -1).length;" in html
     assert "of the portfolio sectorized) · ${F.pct(NS.bonds_and_cash)} bonds and cash, not sectorized" in html
     assert "if (missing.length) sub += `, no data for ${missing.join(', ')}`;" in html
-    assert "${F.pct(v.weight)} · ${F.pct(v.direct)} direct" in html
+    assert "<div class=\"fill via\" style=\"width:${100 * v.via_funds / maxW}%\">" in html
 
     without_exposure = {**base, "totals": {"total_value": 100.0}, "sector_weights": {"Tech": 1.0}}
     without_exposure.pop("sector_exposure", None)

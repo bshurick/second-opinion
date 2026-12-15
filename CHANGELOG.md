@@ -1,3 +1,11 @@
+## 1.24.1
+
+- brief page: the Sector exposure card is now Sectors. Each sector's look-through exposure is one
+  bar split into stocks you own and what your funds hold. Beside it are the day's move and the gain
+  vs cost of the stocks held directly in that sector, with funds and other holdings as one row of
+  their own. Hovering a row lists the holdings. `summary.py` adds
+  `sector_exposure.sectors[].performance` and `sector_exposure.funds_and_other_performance`.
+
 ## 1.24.0
 
 - watchlist: a deep pick now gets two alerts, each with a plain-language label: "Dropped 10% since

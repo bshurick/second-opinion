@@ -5,7 +5,7 @@ Turns one ``snapshot.py`` result (a file, or stdin when ``--in`` is omitted) int
 interactive HTML page for the Artifact tool: a Headlines card with a collapsed Coverage table when the
 input came from ``brief.py``, stat tiles for the totals, accounts as bars, an allocation
 donut (bonds, US equities, international equities, cash, other) with the bucket bars, sector exposure
-looked through ETF/mutual-fund holdings (falling back to single stocks only for an older snapshot
+looked through ETF/mutual-fund holdings with today's move and the gain vs cost of the stocks held in each sector (falling back to single stocks only for an older snapshot
 without ``sector_exposure``), a sortable holdings table with an account filter and search, movers,
 upcoming events and the change since the last saved snapshot when present, dated headlines under each mover
 (``news``), a per-holding detail panel (click a row: what it is from ``profiles``, a one-year price chart from
@@ -45,7 +45,7 @@ TARGETS = (
 )
 
 BODY = """
-<style>#holdings td.l{white-space:normal;min-width:120px}#hold-more,#ev-more{margin-top:10px}.grid2>section{margin-bottom:0}#accounts{display:grid;grid-template-columns:minmax(0,180px) minmax(0,1fr) auto;gap:14px 12px;align-items:center;align-content:start}.acct-row{display:contents}#accounts>.note{grid-column:1/-1;margin:0}.acct-row .nm{display:block;color:var(--ink);font-weight:500}.acct-row .acct-sub{display:block;font-size:12.5px;color:var(--muted);font-variant-numeric:tabular-nums}.acct-track{position:relative;height:14px}.acct-axis{position:absolute;top:-4px;bottom:-4px;width:1px;background:var(--ring)}.acct-bar{position:absolute;top:0;height:14px}.acct-bar.up{border-radius:0 4px 4px 0}.acct-bar.down{border-radius:4px 0 0 4px}.acct-row .val{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums;color:var(--ink)}.acct-row .est{color:var(--muted)}@media (max-width:600px){#accounts{grid-template-columns:minmax(0,1fr) minmax(48px,25%) auto;gap:12px 8px}}</style>
+<style>#holdings td.l{white-space:normal;min-width:120px}#hold-more,#ev-more{margin-top:10px}.grid2>section{margin-bottom:0}#accounts{display:grid;grid-template-columns:minmax(0,180px) minmax(0,1fr) auto;gap:14px 12px;align-items:center;align-content:start}.acct-row{display:contents}#accounts>.note{grid-column:1/-1;margin:0}.acct-row .nm{display:block;color:var(--ink);font-weight:500}.acct-row .acct-sub{display:block;font-size:12.5px;color:var(--muted);font-variant-numeric:tabular-nums}.acct-track{position:relative;height:14px}.acct-axis{position:absolute;top:-4px;bottom:-4px;width:1px;background:var(--ring)}.acct-bar{position:absolute;top:0;height:14px}.acct-bar.up{border-radius:0 4px 4px 0}.acct-bar.down{border-radius:4px 0 0 4px}.acct-row .val{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums;color:var(--ink)}.acct-row .est{color:var(--muted)}@media (max-width:600px){#accounts{grid-template-columns:minmax(0,1fr) minmax(48px,25%) auto;gap:12px 8px}}#sectors.sec-perf{display:grid;grid-template-columns:max-content minmax(70px,1fr) auto auto auto;gap:7px 12px;align-items:center;font-size:13px}.sec-row{display:contents}.sec-row>*{white-space:nowrap}.sec-row .n{text-align:right;font-variant-numeric:tabular-nums}.sec-head>*{font-size:11.5px;color:var(--muted);text-transform:uppercase;letter-spacing:.03em}.sec-row.funds>span:first-child{color:var(--muted)}#sectors .track{display:flex;height:12px;background:var(--grid);border-radius:3px;overflow:hidden}#sectors .fill{height:100%;background:var(--s1)}#sectors .fill.via{opacity:.4}.sec-key{grid-column:1/-1;display:flex;gap:14px;font-size:12px;color:var(--muted)}.sec-key i{display:inline-block;width:10px;height:10px;border-radius:2px;background:var(--s1);margin-right:5px;vertical-align:-1px}.sec-key i.via{opacity:.4}</style>
 <h1>Portfolio Snapshot</h1>
 <p class="sub" id="asof"></p>
 <div id="explain"></div>
@@ -65,7 +65,7 @@ BODY = """
   <div class="card" id="alloc-card"><h2>Allocation</h2><p class="sub">How the money splits between US stocks, international stocks, bonds, cash and other.</p><div style="display:flex;gap:18px;flex-wrap:wrap;align-items:flex-start">
     <div id="donut"></div><div style="flex:1;min-width:180px"><div id="buckets"></div></div></div>
     <p class="note" id="alloc-note"></p><p class="note" id="conc"></p></div>
-  <div class="card" id="sector-card"><h2>Sector exposure</h2><p class="sub" id="sector-sub"></p><div id="sectors"></div></div>
+  <div class="card" id="sector-card"><h2>Sectors</h2><p class="sub" id="sector-sub"></p><div id="sectors"></div></div>
 </div>
 <section class="card" id="holdings-card"><h2>Holdings</h2>
   <p class="sub">Click a row for what the holding is, its one-year price history and where it sits across accounts.</p>
@@ -147,7 +147,7 @@ SCRIPT = r"""
   const when = D.as_of ? new Date(D.as_of).toLocaleString('en-US', {dateStyle: 'medium', timeStyle: 'short'}) : '';
   const src = D.sources || {};
   g('asof').textContent = `As of ${when} · holdings ${src.holdings || '—'} · quotes ${src.quotes || '—'}` + (src.quotes === 'etrade' ? ' (real-time)' : ' (delayed)');
-  FA.explain(g('explain'), `<p>Everything you hold across every connected account, valued at the latest quotes. Headlines at the top are ${F.term('headline', 'headlines')} from the other skills, newest and most urgent first, with ${F.term('coverage')} showing which skills took part. The tiles give the totals; ${F.term('allocation')} splits the money into ${F.term('bonds')}, US and international stocks, cash and other; ${F.term('sector')} exposure uses ${F.term('look-through')} to add each fund's holdings into the sectors they belong to, alongside individual stocks; bonds, cash and funds without sector data sit outside the sector bars. The holdings table sorts by any column and filters by account; click a row for a plain-language description and a year of prices. ${F.term('unrealized p&l', 'Unrealized P&L')} is paper gain or loss versus what you paid. Movers are the holdings that moved your total most today, in dollars, with recent headlines for stocks as context. Flags at the bottom are data caveats, not judgments.</p>`, false);
+  FA.explain(g('explain'), `<p>Everything you hold across every connected account, valued at the latest quotes. Headlines at the top are ${F.term('headline', 'headlines')} from the other skills, newest and most urgent first, with ${F.term('coverage')} showing which skills took part. The tiles give the totals; ${F.term('allocation')} splits the money into ${F.term('bonds')}, US and international stocks, cash and other; ${F.term('sector')} exposure uses ${F.term('look-through')} to add each fund's holdings into the sectors they belong to, alongside individual stocks; bonds, cash and funds without sector data sit outside the sector bars. Beside each sector is how the stocks you hold in it did today and against what you paid; hover a row for the holdings. The holdings table sorts by any column and filters by account; click a row for a plain-language description and a year of prices. ${F.term('unrealized p&l', 'Unrealized P&L')} is paper gain or loss versus what you paid. Movers are the holdings that moved your total most today, in dollars, with recent headlines for stocks as context. Flags at the bottom are data caveats, not judgments.</p>`, false);
   // tiles
   const cashLikeVal = F.isNum(T.cash_like) ? T.cash_like : T.cash;
   const cashFloor = F.isNum(T.cash) ? Math.max(T.cash, 0) : 0;
@@ -254,7 +254,8 @@ SCRIPT = r"""
     if (parts.length) F.donut(g('donut'), parts, 'asset class'); else g('donut').innerHTML = '<span class="muted">no allocation data</span>';
     g('alloc-note').textContent = 'Asset buckets need fund categories; showing quote types only.';
   }
-  // sector exposure: looks through ETF/mutual-fund holdings when sector_exposure is present
+  // sectors: exposure looks through ETF/mutual-fund holdings when sector_exposure is present;
+  // today and vs cost are the stocks held directly in each sector, with funds as one row of their own
   const SE = D.sector_exposure;
   if (SE && SE.sectors) {
     const entries = Object.entries(SE.sectors).sort((a, b) => b[1].weight - a[1].weight);
@@ -262,11 +263,37 @@ SCRIPT = r"""
     const missing = SE.missing_data || [];
     const looked = SE.looked_through || [];
     const proxied = looked.filter(s => s.indexOf(' (via ') !== -1).length;
-    let sub = `Looks through ${looked.length} funds` + (proxied > 0 ? ` (${proxied} via proxy)` : '') + ` (${F.pct(SE.equity_share)} of the portfolio sectorized) · ${F.pct(NS.bonds_and_cash)} bonds and cash, not sectorized`;
+    let sub = `Exposure looks through ${looked.length} funds` + (proxied > 0 ? ` (${proxied} via proxy)` : '') + ` (${F.pct(SE.equity_share)} of the portfolio sectorized) · ${F.pct(NS.bonds_and_cash)} bonds and cash, not sectorized`;
     if (missing.length) sub += `, no data for ${missing.join(', ')}`;
+    sub += '. Today and vs cost are the stocks you own in each sector; funds move as one row. Hover a row for the holdings.';
     g('sector-sub').textContent = sub;
-    F.bars(g('sectors'), entries.map(([k, v]) => ({label: k, share: v.weight, color: 'var(--s1)', text: `${F.pct(v.weight)} · ${F.pct(v.direct)} direct`,
-      tip: `<b>${F.esc(k)}</b> direct: ${F.esc((D.positions || []).filter(p => p.sector === k).map(p => p.symbol).join(', ') || '—')}<br>via funds: ${F.esc((v.funds || []).map(f => `${f.symbol} ${F.pct(f.weight)}`).join(', ') || '—')}`})));
+    const box = g('sectors'); box.innerHTML = ''; box.classList.add('sec-perf');
+    const mv = (v, p) => F.isNum(v) ? `<span class="${F.cls(v)}">${F.moneyS(v, 0)}${F.isNum(p) ? ' (' + F.pct(p, 1, true) + ')' : ''}</span>` : '—';
+    const pc = (v, d) => F.isNum(v) ? `<span class="${F.cls(v)}">${F.pct(v, d, true)}</span>` : '—';
+    const holdTip = (title, P, extra) => `<b>${F.esc(title)}</b>` + ((P && P.holdings && P.holdings.length)
+      ? `<br>${F.money(P.market_value, 0)} held · today ${mv(P.day_change, P.day_change_pct)} · vs cost ${mv(P.unrealized_pnl, P.unrealized_pnl_pct)}` +
+        P.holdings.map(h => `<br><b>${F.esc(h.symbol)}</b> ${F.money(h.market_value, 0)} · today ${mv(h.day_change, h.day_change_pct)} · vs cost ${mv(h.unrealized_pnl, h.unrealized_pnl_pct)}`).join('')
+      : '<br>no stocks held directly') + (extra || '');
+    const addRow = (cells, cls, tipHtml) => {
+      const row = document.createElement('div'); row.className = 'sec-row' + (cls ? ' ' + cls : '');
+      row.innerHTML = cells.map((c, k) => k === 1 ? c : `<span class="${k > 1 ? 'n' : ''}">${c}</span>`).join('');
+      if (tipHtml) [...row.children].forEach(c => F.bindTip(c, tipHtml));
+      box.appendChild(row);
+    };
+    box.insertAdjacentHTML('beforeend', '<div class="sec-key"><span><i></i>stocks you own</span><span><i class="via"></i>inside your funds</span></div>');
+    addRow(['Sector', '<span>Exposure</span>', 'Weight', 'Today', 'Vs cost'], 'sec-head');
+    const maxW = Math.max(...entries.map(([, v]) => v.weight), 1e-9);
+    entries.forEach(([k, v]) => {
+      const P = v.performance;
+      const via = (v.funds || []).length ? `<br><span class="muted">via funds: ${F.esc(v.funds.map(f => `${f.symbol} ${F.pct(f.weight)}`).join(', '))}</span>` : '';
+      // one bar per sector: the solid part is stocks you own, the lighter part what your funds hold
+      addRow([F.esc(k), `<div class="track" aria-label="${F.esc(k)} ${F.pct(v.weight)}: ${F.pct(v.direct)} stocks you own, ${F.pct(v.via_funds)} inside your funds"><div class="fill" style="width:${100 * v.direct / maxW}%"></div><div class="fill via" style="width:${100 * v.via_funds / maxW}%"></div></div>`,
+        F.pct(v.weight), pc(P && P.day_change_pct, 2), pc(P && P.unrealized_pnl_pct, 1)], '',
+        holdTip(k, P, `<br><span class="muted">exposure ${F.pct(v.weight)}: ${F.pct(v.direct)} stocks you own, ${F.pct(v.via_funds)} inside your funds</span>` + via));
+    });
+    const FO = SE.funds_and_other_performance;
+    if (FO && FO.holdings && FO.holdings.length) addRow(['Funds and other', '<span></span>', F.pct(FO.weight), pc(FO.day_change_pct, 2), pc(FO.unrealized_pnl_pct, 1)], 'funds',
+      holdTip('Funds and other', FO, '<br><span class="muted">funds span sectors, so their moves are not split by sector</span>'));
   } else {
     const SW = D.sector_weights || {};
     const stockSyms = new Set((D.positions || []).filter(p => p.sector && p.sector !== 'ETF' && p.sector !== 'Unknown').map(p => p.symbol));
@@ -388,7 +415,7 @@ SCRIPT = r"""
       {title: 'The concentration line', html: `<p>HHI adds up the square of every holding's weight: near 0 means many small holdings, 1 means a single holding. A large fund is spread across many companies, so the single-stock line below it is the one that measures concentration in individual names.</p>`}]});
   const SE2 = D.sector_exposure, topSec = SE2 && SE2.sectors ? Object.entries(SE2.sectors).sort((a, b) => b[1].weight - a[1].weight)[0] : null;
   F.help(g('sector-card'), {lead: 'Which industries your money is in, counting the companies inside your funds as well as stocks held directly.',
-    sections: topSec && F.isNum(topSec[1].direct) ? [{title: `How ${topSec[0]} adds up`, html: F.flow([{label: 'stocks held directly', value: F.pct(topSec[1].direct)}, {op: '+', label: 'through funds', value: F.pct(topSec[1].weight - topSec[1].direct)}, {op: '=', label: topSec[0], value: F.pct(topSec[1].weight)}]) + '<p>Bonds, cash and funds without sector data are left out of the bars.</p>'}] : []});
+    sections: topSec && F.isNum(topSec[1].direct) ? [{title: `How ${topSec[0]} adds up`, html: F.flow([{label: 'stocks held directly', value: F.pct(topSec[1].direct)}, {op: '+', label: 'through funds', value: F.pct(topSec[1].weight - topSec[1].direct)}, {op: '=', label: topSec[0], value: F.pct(topSec[1].weight)}]) + '<p>Bonds, cash and funds without sector data are left out of the bars.</p>'}, {title: 'Today and vs cost', html: '<p>Today is the day’s move of the stocks you hold directly in the sector; vs cost is their gain or loss against what you paid, counting only holdings with a cost basis. A fund spans many sectors and its move is not split between them, so funds get one row of their own.</p>'}] : []});
   F.help(g('movers-card'), {lead: 'The holdings that moved your total most today, by dollar change, with the percentage beside each. An est. marks a fund priced from a public fund that tracks the same index; it gets no stories.',
     sections: [{title: 'The stories underneath', html: '<p>Each story is the newest one dated in the last seven days for that symbol. It is context for the move, not a statement of its cause.</p>'}]});
   const topH = rows.length ? [...rows].sort((a, b) => (b.market_value || 0) - (a.market_value || 0)).find(r => F.isNum(r.cost_basis) && F.isNum(r.market_value) && Math.abs(r.market_value - r.cost_basis) >= 1) : null;
