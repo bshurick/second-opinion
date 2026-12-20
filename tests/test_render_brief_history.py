@@ -14,6 +14,7 @@ from scripts_util import PLUGIN_ROOT, load_script, run_json
 SCRIPT = "portfolio-analysis/scripts/render_brief.py"
 SNAP = json.loads((PLUGIN_ROOT / "docs/samples/portfolio-brief.json").read_text())
 PRE_CHANGE = "fb92481"  # the commit before the card existed
+PRE_LIVE = "b06b4db"  # the commit before the page script became PAGE.add parts with a repeatable draw
 
 
 def _history(days: int = 400, *, estimated: bool = True, series: bool = True) -> dict:
@@ -43,17 +44,17 @@ def _history(days: int = 400, *, estimated: bool = True, series: bool = True) ->
     return out
 
 
-def _old_build(tmp_path):
+def _old_build(tmp_path, commit: str = PRE_CHANGE):
     try:
-        src = subprocess.run(["git", "show", f"{PRE_CHANGE}:skills/portfolio-analysis/scripts/render_brief.py"], cwd=PLUGIN_ROOT,
+        src = subprocess.run(["git", "show", f"{commit}:skills/portfolio-analysis/scripts/render_brief.py"], cwd=PLUGIN_ROOT,
                              capture_output=True, text=True, check=True).stdout
     except (OSError, subprocess.CalledProcessError):
-        pytest.skip(f"commit {PRE_CHANGE} not available")
+        pytest.skip(f"commit {commit} not available")
     # the old file finds lib/ relative to its own location; point it at the real one
     src = src.replace('Path(__file__).resolve().parents[3] / "lib"', repr(str(PLUGIN_ROOT / "lib")).join(['Path(', ')']))
-    f = tmp_path / "render_brief_old.py"
+    f = tmp_path / f"render_brief_{commit}.py"
     f.write_text(src, encoding="utf-8")
-    spec = importlib.util.spec_from_file_location("render_brief_old", f)
+    spec = importlib.util.spec_from_file_location(f"render_brief_{commit}", f)
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
     return mod.build
@@ -142,6 +143,17 @@ LATER_CHANGES = [
      'bonds, cash and funds without sector data sit outside the sector bars. Beside each sector is how the stocks you hold in it did today and against what you paid; hover a row for the holdings.'),
     ("<p>Bonds, cash and funds without sector data are left out of the bars.</p>'}] : []});",
      "<p>Bonds, cash and funds without sector data are left out of the bars.</p>'}, {title: 'Today and vs cost', html: '<p>Today is the day’s move of the stocks you hold directly in the sector; vs cost is their gain or loss against what you paid, counting only holdings with a cost basis. A fund spans many sectors and its move is not split between them, so funds get one row of their own.</p>'}] : []});"),
+    # cards read at build time carry data-static: a live page marks them "Not live" during the session
+    ('<section class="card" id="headlines-card" hidden>', '<section class="card" id="headlines-card" data-static hidden>'),
+    ('<section class="card" id="movers-card">', '<section class="card" id="movers-card" data-live-card data-wide data-static="News">'),
+    # cards that redraw on every poll carry data-live-card: a green Live chip and edge during the session
+    ('<div class="card" id="accounts-card"><h2>', '<div class="card" id="accounts-card" data-live-card><h2>'),
+    ('<div class="card" id="alloc-card"><h2>', '<div class="card" id="alloc-card" data-live-card><h2>'),
+    ('<div class="card" id="sector-card"><h2>', '<div class="card" id="sector-card" data-live-card><h2>'),
+    ('<section class="card" id="holdings-card"><h2>', '<section class="card" id="holdings-card" data-live-card data-wide><h2>'),
+    ('<section class="card" id="events-card" hidden>', '<section class="card" id="events-card" data-static hidden>'),
+    ('<section class="card" id="compare-card" hidden>', '<section class="card" id="compare-card" data-static hidden>'),
+    ('<section data-help="none" id="flags-section">', '<section data-help="none" id="flags-section" data-static>'),
 ]
 
 
@@ -155,9 +167,11 @@ def _with_later_changes(page: str) -> str:
 def test_render_without_history_byte_identical(tmp_path) -> None:
     new = load_script(SCRIPT).build
     old = _old_build(tmp_path)
-    assert new(SNAP) == _with_later_changes(old(SNAP))
-    assert new(SNAP, None, None) == _with_later_changes(old(SNAP))
-    assert "perf-card" not in new(SNAP)
+    # the live-pages split rewrote the page script into bind and draw parts; the markup is unchanged
+    resplit = lambda page: page.replace(_old_build(tmp_path, PRE_LIVE).__globals__["SCRIPT"], new.__globals__["SCRIPT"])
+    assert new(SNAP) == resplit(_with_later_changes(old(SNAP)))
+    assert new(SNAP, None, None) == resplit(_with_later_changes(old(SNAP)))
+    assert 'id="perf-card"' not in new(SNAP)   # the walkthrough may name it; the card is not there
 
 
 def test_render_with_history_has_card_picker_ranges() -> None:
@@ -416,4 +430,4 @@ def test_movers_mark_estimated_rows() -> None:
 def test_walkthrough_describes_movers_by_dollars() -> None:
     html = load_script(SCRIPT).build(SNAP)
     assert "biggest percentage changes" not in html
-    assert "Movers are the holdings that moved your total most today, in dollars" in html
+    assert "The holdings that moved your total most today, in dollars." in html

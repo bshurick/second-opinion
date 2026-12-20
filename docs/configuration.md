@@ -25,6 +25,7 @@ Nothing is written back to `.env` by the scripts. It is plaintext, the same trus
 | Picker | `picker.growth.min_upside` |
 | Guardrails | `guardrails.pre_buy_check` |
 | Replies | `replies.follow_ups`, `replies.pages` |
+| Pages | `pages.mode` (`live` or `static`, default `live`) |
 | Lessons | `lessons` |
 
 Say "show my settings" in Claude, or run `skills/get-started/scripts/settings.py show`, to see each key with its value and default. `settings.py set KEY VALUE` changes one; switches take `on` or `off`. A change applies on the next command, except `replies.follow_ups` and `replies.pages`, which apply from the next session. With no saved choice, the pre-buy check and pages are on, and follow-ups and lessons are off.

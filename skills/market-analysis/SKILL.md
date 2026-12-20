@@ -94,7 +94,7 @@ One self-contained HTML page for the Artifact tool, light and dark themes, no ex
 - Equal-weight (RSP) underperforming cap-weight (SPY) means market breadth is narrow.
 - Asset managers are the slow institutional money (pensions, insurers, mutual funds). They are structurally net long equity index futures.
 - Leveraged funds (hedge funds, CTAs) are structurally net short, as a hedge against long stock books. So read each class against its own percentile, not against zero.
-- A percentile near 0 or 100 marks a crowded position that has historically been prone to reversal. It does not mark a direction. A crowded reading is a percentile ≤ 10 or ≥ 90.
+- A percentile near 0 or 100 marks a crowded position. A crowded reading is a percentile ≤ 10 or ≥ 90. It does not mark a direction. In S&P 500 futures, prices more often kept moving the way large speculators' extreme positions leaned than turned against them. Read `references/positioning-research.md` before saying what a reading has meant.
 - Small traders (non-reportables) are the closest public proxy for retail.
 - Positioning is futures only, not cash-equity ownership.
 - ETF creations mix investor demand with authorized-participant arbitrage. A single large print is often a creation-unit rebalance, so a 5- or 20-observation sum is the number to quote.
@@ -118,6 +118,7 @@ Run with the Bash tool. Every script prints JSON.
 "${SNAPTRADE_PY:-python3}" "${CLAUDE_PLUGIN_ROOT}/skills/market-analysis/scripts/earnings.py" SYMBOL [SYMBOL ...]
 "${SNAPTRADE_PY:-python3}" "${CLAUDE_PLUGIN_ROOT}/skills/market-analysis/scripts/flows.py" [--cot] [--etf] [--cash] [--short SYM ...] [--weeks N] [--days N] [--history]
 "${SNAPTRADE_PY:-python3}" "${CLAUDE_PLUGIN_ROOT}/skills/market-analysis/scripts/render.py" --in flows.json --indices indices.json --out page.html [--summary summary.json]
+"${SNAPTRADE_PY:-python3}" "${CLAUDE_PLUGIN_ROOT}/skills/get-started/scripts/live_server.py" ensure --page market=page.html --market-input indices.json [--no-open]
 ```
 
 | Script | What it does |
@@ -127,6 +128,7 @@ Run with the Bash tool. Every script prints JSON.
 | `earnings.py` | Next earnings date and next ex-dividend date per symbol. Takes 1-20 symbols. |
 | `flows.py` | CFTC positioning by trader class, sector ETF flows, retail money-fund cash, and FINRA short volume. |
 | `render.py` | Turns a saved `flows.py` result (`--in`) and/or a saved `indices.py` result (`--indices`) into the page. At least one is required. `--summary` adds the headline analysis card. Prints `{"out", "title", "indices", "contracts", "funds", "flags"}`, plus `for_you_dropped` when `for_you` was dropped because `portfolio-last-check.json` shows no full read today. |
+| `live_server.py` | In `live` mode: serves the rendered page on this Mac (127.0.0.1) and ticks prices during the US session. `ensure` prints `{"url": {"market"}, "pid", "port", "started"}`, or `{"live_off": true, "until"}` from 20:00 to 04:00 New York (nothing starts); exit 2 for bad arguments or a missing input, 5 when the server did not start or answer. `status` and `stop` also exist. |
 
 | `flows.py` flag | Effect |
 |---|---|
@@ -183,17 +185,22 @@ Use this case for "who is buying", "is money leaving equities", "are institution
 1. Run `indices.py --history --holdings` and write its output to `DIR/indices.json`. DIR is the session scratchpad. Read the levels from the file with the `history`, `series` and `daily` lists left out.
 2. Run `flows.py --history` once and write its output to `DIR/flows.json`. Add `--short SYM` when the question names a stock.
 3. Read the accounts: run the portfolio-analysis skill's `brief.py --no-headlines` (`"${CLAUDE_PLUGIN_ROOT}/skills/portfolio-analysis/scripts/brief.py" --no-headlines > DIR/portfolio.json`, about 10 seconds). If it fails for any reason, including an expired E*Trade login or that skill not being installed, go on without `for_you`, and do not raise the login prompt for this section alone.
-4. If an earlier Market Flows page exists, check it with `get_artifact`. Leave `for_you` out unless its read mode is `owner` or the page is new. An artifact keeps its link across republishes, and the fold only hides text that is still in the HTML. If the check fails, leave `for_you` out.
+4. Read the page mode: `settings.py get pages.mode --plain`.
+   - `live`: skip the check below. The page stays on this Mac, so `for_you` follows the rule for an owner-only page.
+   - `static`: if an earlier Market Flows page exists, check it with `get_artifact`. Leave `for_you` out unless its read mode is `owner` or the page is new. An artifact keeps its link across republishes, and the fold only hides text that is still in the HTML. If the check fails, leave `for_you` out.
 5. Write the headline analysis to `DIR/summary.json`, following the section below. Include `for_you` only when steps 3 and 4 both allow it.
 6. Run `render.py --in DIR/flows.json --indices DIR/indices.json --out DIR/market.html --summary DIR/summary.json`. If the output holds `for_you_dropped`, the accounts read did not count as a full read today and the card went out without that section.
-7. Publish the HTML with the Artifact tool: icon chart, description "Market flows and positioning as of DATE". On later runs republish the same file path so the link stays stable.
-8. Reply with the flows page format below.
+7. Deliver the page by mode.
+   - `live`: run `live_server.py ensure --page market=DIR/market.html --market-input DIR/indices.json`. Skip `get_artifact` and the Artifact tool. The page opens on this Mac at `url.market` and ticks prices during the US session. The analysis stays as written.
+   - If `ensure` exits non-zero or prints `live_off`, use the static flow for this run and say so in one line (for `live_off`: "Live pages are off until 4 AM Eastern; this run is static."). Run the step 4 `static` check first. If it fails, or the page is not owner-only and not new, rewrite `summary.json` without `for_you` and rerun step 6 before publishing.
+   - `static`: publish the HTML with the Artifact tool: icon chart, description "Market flows and positioning as of DATE". On later runs republish the same file path so the link stays stable.
+8. Reply with the flows page format below. In `live` mode, put `url.market` where the artifact link goes.
 9. If the Artifact tool is not available in the session, follow the "No Artifact tool" rule: save the page with `local_page.py` and reply with the page format. The markdown fallback is the last resort.
 10. If the user asks about a named institution's quarter-over-quarter holdings, hand off to the fundamental-research 13F holdings script.
 
 **The headline analysis**
 
-A small card under the stat tiles: a headline, "What stands out", "What to look into", a folded "What this means for you" and an optional chart to the right. The file is `{"headline", "stands_out", "look_into", "for_you", "chart", "chart_note"}`, where `for_you` is a list such as `[{"topic": "Cash", "text": "..."}]`.
+A small card under the stat tiles: a headline, "What stands out", "What to look into", a folded "What this means for you" and an optional chart to the right. The file is `{"headline", "stands_out", "look_into", "for_you", "chart", "chart_note", "order", "cards"}`, where `for_you` is a list such as `[{"topic": "Cash", "text": "..."}]`.
 
 - Limits, which `render.py` enforces: `headline` 20 words, `stands_out` 90 and `look_into` 90. `for_you` is one to three `{"topic", "text"}` points, each `topic` up to 4 words and each `text` up to 45, with no finance jargon. `for_you` is optional and the rest are required.
 - `chart` is optional, the one chart beside the text, picked to show the headline's point. Leave it out when none fits.
@@ -207,10 +214,14 @@ A small card under the stat tiles: a headline, "What stands out", "What to look 
 | `trend_gaps` | The 200-, 100- and 50-week gaps, each with its neutral zone and median | Where the index sits against its trend |
 | `yield_moves` | The week's change in the 13-week, 5-, 10- and 30-year Treasury yields, in basis points | A move in rates |
 - Links take the form `[Sectors](sec-card)`, in `look_into` only, to these ids: `trend-card`, `rates-card`, `idx-card`, `pos-card`, `sec-card`, `etf-card`, `cash-card`, `short-card`, `flags-section`.
+- `order`, optional, lists the same ids. A live page sorts its headlines, live and fixed card groups by it.
+  - Put cards on current data first, the most unusual today first, then cards whose data predates the page's prices, oldest last.
+  - The page always puts a card two or more sessions older than its prices below the current ones.
+  - A stale reading can still be the headline's point, with its date named.
 - Every number comes from this run's script output, quoted as the script gives it. "What this means for you" rounds them the way a person says them.
 - Lead with what is unusual today, not a tour of the page. Say plainly when nothing stands out.
 - Separate data from inference, using words like "may" for inference.
-- Carry dates when a reading is older than the page's prices.
+- `cards` is optional: card id to one "Today" sentence, 20 words at most, on what matters there today. On a live card, name what to watch, never a figure that moves. Carry dates when a reading is older than the page's prices.
 - Name the bull and the bear side when reading a market condition or a security.
 - No buy, sell or hold call, and no forecast. `for_you` says what a reading does to the person's holdings, not what to do. The forbidden verbs are rejected in every field.
 - `for_you` takes portfolio numbers only from a read taken on this run or today, never from memory. Non-numeric context from memory or the profile is allowed, such as a paycheck and stock awards both depending on one employer.
@@ -249,7 +260,7 @@ What to look for on this page:
 
 **Flows page reply:** these, in this order.
 
-1. The artifact link, or the saved page's `path`, on its own line.
+1. The artifact link, the live page's `url.market` or the saved page's `path`, on its own line.
 2. The summary's `headline`, on one line. "What stands out" on the page carries the reading the compliance rules require.
 3. One line: S&P 500 `last` (`day_change_pct`) · 200-week `trend.wma_200.level` (`gap_pct`) · VIX `last` (1y percentile) · 10y `last` · positioning as of `positioning.report_date` · ETF flows as of `etf_flows.as_of` · retail money funds `cash.latest`B.
 4. One sentence on what the picture cannot show.

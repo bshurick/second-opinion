@@ -244,3 +244,34 @@ def test_min_upside_setting(tmp_data):
         with pytest.raises(InvalidInput):
             settings.set_value("picker.growth.min_upside", bad)
     assert settings.get("picker.growth.min_upside") == 3.0
+
+
+def test_pages_mode_defaults_to_live(tmp_data):
+    assert settings.pages_mode() == "live"
+
+
+def test_pages_mode_static_on_request(tmp_data):
+    settings.set_value("pages.mode", "static", today=date(2026, 12, 15))
+    assert settings.pages_mode() == "static"
+
+
+def test_pages_mode_set_live_and_reject_other(tmp_data):
+    settings.set_value("pages.mode", "LIVE", today=date(2026, 12, 15))
+    assert settings.pages_mode() == "live"
+    with pytest.raises(InvalidInput):
+        settings.set_value("pages.mode", "stream", today=date(2026, 12, 15))
+
+
+def test_pages_mode_written_as_a_default_is_not_a_choice(tmp_data):
+    # 1.25.0 saved the then-default "static" into settings.json on any save; nobody chose it
+    settings.set_value("depth", "deep", today=date(2026, 12, 15))
+    doc = json.loads(settings.path().read_text())
+    doc["pages"] = {"mode": "static"}
+    settings.path().write_text(json.dumps(doc))
+    assert settings.pages_mode() == "live"
+
+
+def test_pages_mode_chosen_static_stays_static(tmp_data):
+    settings.set_value("pages.mode", "static", today=date(2026, 12, 15))
+    settings.set_value("depth", "deep", today=date(2026, 12, 15))
+    assert settings.pages_mode() == "static"

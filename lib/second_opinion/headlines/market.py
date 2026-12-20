@@ -25,7 +25,7 @@ WHY = {
     "BREADTH_STRONG": "Breadth is how many sectors are trending up; narrow breadth means a few names carry the index.",
     "DAY": "",
     "CFTC_EXTREME": ("Weekly CFTC positioning of hedge funds (leveraged funds) and institutions (asset managers) in "
-                      "futures; an extreme reading has more often preceded a reversal than a continuation."),
+                      "futures; an extreme reading marks crowding, not a direction."),
     "CASH_RECORD": "Cash parked in money-market funds; a high level is dry powder that has not been put into stocks or bonds.",
 }
 

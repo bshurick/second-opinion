@@ -9,6 +9,11 @@ Each page is wrapped in a light-theme document, captured with headless Google Ch
 wide and 2x scale, trimmed of trailing background, cut at the page's ``crop`` height (CSS px) when
 one is set (moved up to the nearest blank gap so no card is sliced), and saved as an optimized 256-colour PNG.
 
+The brief and market pages are shot as live pages, as the live server serves them during US market hours:
+wrapped in the live layer with no server behind it and fed one session event whose prices are the samples' own,
+so the figures match the fixtures and the status bar, edges, chips and card order show. Times show in
+``TZ`` (America/Los_Angeles) and motion is reduced, so the shot does not catch a pulse or a flash mid-way.
+
 Needs Google Chrome (or ``--chrome`` / ``$CHROME``) and Pillow. Run it after changing a renderer or a
 sample fixture, then commit the updated PNGs.
 """
@@ -16,6 +21,7 @@ sample fixture, then commit the updated PNGs.
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import shutil
 import subprocess
@@ -26,6 +32,14 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 PLUGIN_ROOT = HERE.parents[1]
 IMAGES = PLUGIN_ROOT / "docs" / "images"
+TZ = "America/Los_Angeles"
+EVENT_AFTER_S = 5 * 60  # the sample session event lands five minutes after the page was built
+
+# name -> (kind, the fixture whose as_of is the build time): pages shot live
+LIVE: dict[str, tuple[str, str]] = {
+    "portfolio-brief": ("brief", "portfolio-brief.json"),
+    "market-flows": ("market", "market-indices.json"),
+}
 
 WIDTH = 1280  # CSS px; the page body caps itself at 1120 and centers
 SCALE = 2
@@ -40,7 +54,7 @@ PAGES: dict[str, tuple[str, list[str], int | None]] = {
     "retirement": ("retirement/scripts/render.py", ["--in", "retirement.json"], 1780),
     "rebalancing": ("portfolio-plan/scripts/render.py", ["--in", "rebalancing.json"], 1660),
     "spending": ("spending/scripts/render.py", ["--in", "spending-month.json", "--changes", "spending-changes.json"], 1860),
-    "market-flows": ("market-analysis/scripts/render.py", ["--in", "market-flows.json", "--indices", "market-indices.json", "--summary", "market-summary.json"], 2700),
+    "market-flows": ("market-analysis/scripts/render.py", ["--in", "market-flows.json", "--indices", "market-indices.json", "--summary", "market-summary.json"], 4070),  # live order: through Positioning
     # Uncropped, unlike every page above. This skill's point is that each figure ships
     # with the disclosure that bounds it, and those run to the end: the circularity note
     # at 3321 and the whole assumptions section from 3439 to 5931. Cropping at the ~2290
@@ -90,15 +104,56 @@ def wrap_light(fragment: Path, page: Path) -> None:
     )
 
 
-def capture(chrome: str, page: Path, png: Path) -> None:
+def _quote(price: float, day: float | None, at: str) -> dict:
+    """A delayed quote at ``price``; ``day`` is the day's change as a fraction, which sets the previous close."""
+    prev = price / (1 + (day or 0))
+    return {"price": price, "previous_close": prev, "change_pct": None, "source": "yahoo", "realtime": False, "as_of": at}
+
+
+def session_event(kind: str, data: dict, at: str) -> dict:
+    """One session event at the samples' own prices: nothing moves, but the page goes live. ``derived`` is empty,
+    so every figure stays as rendered; the quotes are what the status bar, chips and edges key on."""
+    quotes: dict[str, dict] = {}
+    if kind == "brief":
+        for p in data.get("positions") or []:
+            if p.get("symbol") and p.get("price"):
+                quotes[p["symbol"]] = _quote(p["price"], p.get("day_change_pct"), at)
+    else:
+        rows = [r for k in ("indices", "sectors", "rates") for r in data.get(k) or []] + list((data.get("macro") or {}).values())
+        for r in rows:
+            if isinstance(r, dict) and r.get("symbol") and r.get("last"):
+                quotes[r["symbol"]] = _quote(r["last"], (r.get("day_change_pct") or 0) / 100, at)
+    return {"t": at, "phase": "session", "frozen": False, "source": "delayed", "quotes": quotes, "derived": {}}
+
+
+def wrap_live(fragment: Path, page: Path, kind: str, fixture: str) -> None:
+    """The live server's document for this page, pinned to light, with the sample session event applied on load."""
+    from datetime import datetime, timedelta
+
+    sys.path.insert(0, str(PLUGIN_ROOT / "lib"))
+    from second_opinion import page as page_mod
+
+    data = json.loads((HERE / fixture).read_text(encoding="utf-8"))
+    built = data["as_of"]
+    at = (datetime.fromisoformat(built) + timedelta(seconds=EVENT_AFTER_S)).isoformat(timespec="seconds")
+    doc = page_mod.live_document(fragment.read_text(encoding="utf-8"), stream_url="", built_at=built,
+                                 holdings_as_of=built if kind == "brief" else None)
+    doc = doc.replace('<html lang="en" data-live>', '<html lang="en" data-live data-theme="light">', 1)
+    feed = json.dumps(session_event(kind, data, at)).replace("<", "\\u003c")
+    i = doc.rindex("</body>")
+    page.write_text(doc[:i] + f"<script>LIVE.apply({feed});</script>\n" + doc[i:], encoding="utf-8")
+
+
+def capture(chrome: str, page: Path, png: Path, live: bool = False) -> None:
     proc = subprocess.run(
         [
             chrome, "--headless=new", "--disable-gpu", "--hide-scrollbars", "--no-first-run",
             "--force-color-profile=srgb", f"--force-device-scale-factor={SCALE}",
             f"--window-size={WIDTH},{WINDOW_HEIGHT}", "--virtual-time-budget=3000",
+            *(["--force-prefers-reduced-motion"] if live else []),
             f"--screenshot={png}", page.as_uri(),
         ],
-        capture_output=True, text=True, timeout=120,
+        capture_output=True, text=True, timeout=120, env={**os.environ, "TZ": TZ},
     )
     if not png.exists():
         sys.exit(f"Chrome did not write {png}: {proc.stderr.strip()[-400:]}")
@@ -145,11 +200,14 @@ def main(argv: list[str] | None = None) -> int:
             renderer, args, crop = PAGES[name]
             fragment, page, raw = work / f"{name}.fragment.html", work / f"{name}.html", work / f"{name}.raw.png"
             render_page(renderer, args, fragment)
-            wrap_light(fragment, page)
+            if name in LIVE:
+                wrap_live(fragment, page, *LIVE[name])
+            else:
+                wrap_light(fragment, page)
             if a.keep_html:
                 Path(a.keep_html).mkdir(parents=True, exist_ok=True)
                 shutil.copy(page, Path(a.keep_html) / page.name)
-            capture(chrome, page, raw)
+            capture(chrome, page, raw, live=name in LIVE)
             size = trim_and_save(raw, IMAGES / f"{name}.png", crop)
             print(f"{name}: docs/images/{name}.png {size[0]}x{size[1]}")
     return 0

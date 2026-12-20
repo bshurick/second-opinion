@@ -66,6 +66,7 @@ REFERENCE_FILES = [
     "portfolio-analysis/references/how-figures-are-built.md",
     "portfolio-analysis/references/what-this-means-for-you.md",
     "trading/references/momentum-research.md",
+    "market-analysis/references/positioning-research.md",
     "financial-education/references/curriculum.md",
     "personal-finance/references/account-rules.md",
     "fundamental-research/references/due-diligence.md",

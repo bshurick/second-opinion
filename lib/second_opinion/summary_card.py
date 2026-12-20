@@ -45,12 +45,14 @@ FOR_YOU_WORDS = 45  # per paragraph: the plain string, or each point's text
 FOR_YOU_POINTS = 3
 FOR_YOU_TOPIC_WORDS = 4
 CHART_NOTE_WORDS = 25
+CARD_WORDS = 20  # each card's "Today" line
 WORD_LIMITS = {
     "headline": HEADLINE_WORDS,
     "chart_note": CHART_NOTE_WORDS,
     "stands_out": PARAGRAPH_WORDS,
     "look_into": PARAGRAPH_WORDS,
     "for_you": FOR_YOU_WORDS,
+    "cards": CARD_WORDS,
 }
 REQUIRED = ("headline", "stands_out", "look_into")
 
@@ -134,21 +136,72 @@ def load(path: str, targets: Iterable[str], charts: Iterable[str] = ()) -> dict:
             raise InvalidInput(f"summary chart {summary['chart']!r} is not one of: {', '.join(offered)}")
     if "chart_note" in summary and "chart" not in summary:
         raise InvalidInput("summary chart_note needs a chart")
-    unknown = sorted(set(summary) - set(WORD_LIMITS) - {"chart"})
+    unknown = sorted(set(summary) - set(WORD_LIMITS) - {"chart", "order"})
     if unknown:
         raise InvalidInput(f"summary has unknown keys: {', '.join(unknown)}")
     for field in REQUIRED:
         if field not in summary:
             raise InvalidInput(f"summary is missing {field}")
     allowed = set(targets)
+    if "order" in summary:
+        _check_order(summary["order"], allowed)
+    if "cards" in summary:
+        _check_cards(summary["cards"], allowed)
     for field, value in summary.items():
-        if field == "chart":
+        if field in ("chart", "order", "cards"):
             continue
         if field == "for_you":
             _check_for_you(value, allowed)
         else:
             _check_field(field, value, allowed)
     return summary
+
+
+def _check_order(order: object, allowed: set[str]) -> None:
+    """``order``: the card ids the analysis ranks first, most telling first. A live page sorts each group of cards
+    (headlines, live, fixed): cards marked ``data-stale-sessions`` below the current ones, oldest last, then by this
+    list; cards it leaves out keep their place after the ranked ones."""
+    if not isinstance(order, list) or not order or not all(isinstance(x, str) for x in order):
+        raise InvalidInput("summary order must be a non-empty list of card ids")
+    bad = [x for x in order if x not in allowed]
+    if bad:
+        raise InvalidInput(f"summary order names unknown cards: {', '.join(bad)}; use: {', '.join(sorted(allowed))}")
+    if len(set(order)) != len(order):
+        raise InvalidInput("summary order names a card twice")
+
+
+def _check_cards(cards: object, allowed: set[str]) -> None:
+    """``cards``: card id -> one "Today" sentence of what matters on that card today, held to the field rules."""
+    if not isinstance(cards, dict) or not cards:
+        raise InvalidInput('summary cards must be a non-empty object of card id -> sentence')
+    bad = sorted(k for k in cards if k not in allowed)
+    if bad:
+        raise InvalidInput(f"summary cards names unknown cards: {', '.join(bad)}; use: {', '.join(sorted(allowed))}")
+    for text in cards.values():
+        _check_field("cards", text, allowed)
+
+
+CARD_NOTE_CSS = (
+    "<style>.card-today{margin:4px 0 10px;padding:6px 10px;border-radius:6px;font-size:13.5px;line-height:1.4;color:var(--ink);"
+    "background:color-mix(in oklab,var(--s1) 10%,var(--surface))}.card-today b{margin-right:6px;font-size:11px;letter-spacing:.05em;"
+    "text-transform:uppercase;color:var(--s1)}</style>\n"
+)
+
+
+def with_card_notes(body: str, summary: dict | None) -> str:
+    """Each ``cards`` sentence as a "Today" line under its card's title, written into the page: it stays as written
+    while live prices move. A card the page does not have is an error, so a note never goes missing unseen."""
+    cards = (summary or {}).get("cards")
+    if not cards:
+        return body
+    for cid, text in cards.items():
+        at = body.find(f'id="{cid}"')
+        end = body.find("</h2>", at) if at >= 0 else -1
+        if end < 0:
+            raise InvalidInput(f"summary cards names {cid!r}, which is not on this page")
+        end += len("</h2>")
+        body = body[:end] + f'<p class="card-today"><b>Today</b>{html.escape(text)}</p>' + body[end:]
+    return CARD_NOTE_CSS + body
 
 
 def _with_links(text: str) -> str:
@@ -202,7 +255,8 @@ def card_html(summary: dict | None) -> str:
             + '<div id="sc-body"></div><p class="sc-lead" id="sc-lead" hidden></p>'
             '<p class="sc-note" id="sc-note"></p></figure></div>'
         )
-    return f'<section class="card summary-card" data-help="none" id="summary-card">{text}</section>'
+    order = f' data-order="{html.escape(" ".join(summary["order"]), quote=True)}"' if summary.get("order") else ""
+    return f'<section class="card summary-card" data-help="none" id="summary-card"{order}>{text}</section>'
 
 
 

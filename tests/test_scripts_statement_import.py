@@ -356,3 +356,25 @@ def test_ledger_verify_ok_on_clean_ledger(positions_sdk, data_dir, capsys) -> No
     rc, out = run_json(load_script("statement-import/scripts/ledger.py"), ["--verify"], capsys)
     assert rc == 0 and out["verify"]["ok"] is True and out["verify"]["gaps"] == [] and out["verify"]["orphan_accounts"] == []
     assert len(out["transactions"]) == 2  # without --summary the rows are still printed
+
+
+def test_normalize_skips_security_rows_with_no_symbol() -> None:
+    # E*Trade briefly lists a dividend with no product symbol, then reposts it under a new id
+    # with the symbol; tax.py and review.py reject a BUY/SELL/DIVIDEND/SPLIT with no symbol,
+    # so one such row in the ledger fails the whole tax report and journal review
+    mod = load_script("statement-import/scripts/normalize.py")
+    rows = [
+        {"id": "1", "trade_date": "2026-12-11", "type": "DIVIDEND", "amount": 16.18,
+         "symbol": {"symbol": "PRDO"}, "description": "PERDOCEO ED CORP REC 12/11/26"},
+        {"id": "2", "trade_date": "2026-12-12", "type": "DIVIDEND", "amount": 16.18,
+         "symbol": None, "description": "PERDOCEO ED CORP"},
+        {"id": "3", "trade_date": "2026-12-12", "type": "INTEREST", "amount": 1.02,
+         "symbol": None, "description": "SWEEP INTEREST"},
+    ]
+    out = mod.run_normalize({"source": "snaptrade", "rows": rows, "account_id": "a1"})
+    assert [(t["source_id"], t["type"]) for t in out["transactions"]] == [("1", "DIVIDEND"), ("3", "INTEREST")]
+    assert out["skipped"] == [{"row": 2, "reason": "DIVIDEND with no symbol"}]
+
+    csv_rows = [{"Date": "2026-03-06", "Action": "YOU BOUGHT", "Symbol": "", "Description": "X", "Quantity": "1", "Amount": "-2"}]
+    out = mod.run_normalize({"source": "csv", "rows": csv_rows})
+    assert out["transactions"] == [] and out["skipped"] == [{"row": 1, "reason": "BUY with no symbol"}]

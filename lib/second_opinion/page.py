@@ -294,6 +294,13 @@ const FA = (() => {
       const count = Math.round((b - a) / step) + 1; if (count < 4 || count > 8) continue; const waste = (b - a) / (hi - lo) + count * 0.05;
       if (!best || waste < best.waste) best = {a, step, count, waste}; }
     if (!best) return [lo, hi]; const out = []; for (let k = 0; k < best.count; k++) { const t = best.a + k * best.step; out.push(Math.abs(t) < best.step * 1e-9 ? 0 : +t.toPrecision(12)); } return out; };
+  // log-axis ticks covering [lo, hi] (both > 0): round mantissas (1, 2, 3, 5 ... x 10^k), the sparsest set giving
+  // 4-8 ticks; null when none does (a narrow range), where the caller falls back to evenly spaced niceTicks
+  const logTicks = (lo, hi) => { if (!(lo > 0 && hi > lo)) return null;
+    for (const set of [[1], [1, 2, 5], [1, 2, 3, 5], [1, 1.5, 2, 3, 5, 7], [1, 1.5, 2, 2.5, 3, 4, 5, 6, 7, 8, 9]]) { const out = [];
+      for (let k = Math.floor(Math.log10(lo)); k <= Math.ceil(Math.log10(hi)); k++) for (const f of set) { const t = +(f * Math.pow(10, k)).toPrecision(12); if (t >= lo && t <= hi) out.push(t); }
+      if (out.length >= 4 && out.length <= 8) return out; }
+    return null; };
   const pct = (v, dp = 1, sign = false) => isNum(v) ? ((sign && v > 0) ? '+' : '') + (100 * v).toFixed(dp) + '%' : '—';
   const num = (v, dp = 2) => isNum(v) ? v.toLocaleString('en-US', {minimumFractionDigits: dp, maximumFractionDigits: dp}) : '—';
   const cls = v => isNum(v) ? (v > 0 ? 'pos' : v < 0 ? 'neg' : '') : '';
@@ -336,9 +343,12 @@ const FA = (() => {
     const lg = el('div', {class: 'legend'}); parts.forEach((p, i) => lg.appendChild(el('span', {}, `<i style="background:${p.color || S[i % 8]}"></i>${esc(p.label)} ${pct(p.value / total)}`))); root.appendChild(lg);
   };
   // sortable, filterable table. cols = [{key, label, fmt, cls, left}], rows = objects
-  // opts: sortKey, desc, onDraw, pin (a row predicate: matching rows stay first whatever the sort)
+  // opts: sortKey, desc, onDraw, pin (a row predicate: matching rows stay first whatever the sort),
+  // keep (a redraw into the same root keeps the reader's sort, filter and search)
   const table = (root, cols, rows, opts = {}) => {
-    let sortKey = opts.sortKey || cols[0].key, desc = opts.desc !== false, filter = () => true, query = '';
+    const was = opts.keep && root._faTable;
+    let sortKey = was ? was.sortKey : opts.sortKey || cols[0].key, desc = was ? was.desc : opts.desc !== false, filter = was ? was.filter : () => true, query = was ? was.query : '';
+    root._faTable = {get sortKey() { return sortKey; }, get desc() { return desc; }, get filter() { return filter; }, get query() { return query; }};
     const t = el('table'); const thead = el('thead'); const tr = el('tr');
     cols.forEach(c => { const th = el('th', {tabindex: '0', class: c.left ? 'l' : ''}, esc(c.label)); th.addEventListener('click', () => { if (sortKey === c.key) desc = !desc; else { sortKey = c.key; desc = true; } draw(); }); th.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); th.click(); } }); th.dataset.key = c.key; tr.appendChild(th); });
     thead.appendChild(tr); t.appendChild(thead); const tb = el('tbody'); t.appendChild(tb); root.innerHTML = ''; root.appendChild(t);
@@ -368,12 +378,19 @@ const FA = (() => {
     let y0 = opts.yMin ?? Math.min(...ys), y1 = opts.yMax ?? Math.max(...ys);
     if (opts.zeroLine) { y0 = Math.min(y0, 0); y1 = Math.max(y1, 0); }
     if (y1 === y0) { y1 = y0 + 1; }
-    // data that never goes negative gets an axis that does not either
-    const floor0 = opts.yMin == null && y0 >= 0;
-    const pad = (y1 - y0) * 0.05; if (opts.yMin == null) y0 = floor0 ? Math.max(0, y0 - pad) : y0 - pad; if (opts.yMax == null) y1 += pad;
-    const ticks = niceTicks(y0, y1).filter(t => !floor0 || t >= 0).filter(t => (opts.yMin == null || t >= opts.yMin) && (opts.yMax == null || t <= opts.yMax));
-    if (opts.yMin == null) y0 = Math.min(y0, ticks[0]); if (opts.yMax == null) y1 = Math.max(y1, ticks[ticks.length - 1]);
-    const X = x => m.l + iw * (x1 === x0 ? 0.5 : (x - x0) / (x1 - x0)), Y = y => m.t + ih * (1 - (y - y0) / (y1 - y0));
+    // logY: equal heights are equal percentage moves; it needs every value above zero, else the axis stays linear
+    const log = !!opts.logY && !opts.zeroLine && y0 > 0;
+    let ticks;
+    if (log) { const pad = Math.log(y1 / y0) * 0.05 || 0.01; if (opts.yMin == null) y0 /= Math.exp(pad); if (opts.yMax == null) y1 *= Math.exp(pad);
+      ticks = logTicks(y0, y1) || niceTicks(y0, y1).filter(t => t >= y0 && t <= y1); }
+    else {
+      // data that never goes negative gets an axis that does not either
+      const floor0 = opts.yMin == null && y0 >= 0;
+      const pad = (y1 - y0) * 0.05; if (opts.yMin == null) y0 = floor0 ? Math.max(0, y0 - pad) : y0 - pad; if (opts.yMax == null) y1 += pad;
+      ticks = niceTicks(y0, y1).filter(t => !floor0 || t >= 0).filter(t => (opts.yMin == null || t >= opts.yMin) && (opts.yMax == null || t <= opts.yMax));
+      if (opts.yMin == null) y0 = Math.min(y0, ticks[0]); if (opts.yMax == null) y1 = Math.max(y1, ticks[ticks.length - 1]); }
+    const fy = log ? (y => Math.log(y)) : (y => y), fy0 = fy(y0), fy1 = fy(y1);
+    const X = x => m.l + iw * (x1 === x0 ? 0.5 : (x - x0) / (x1 - x0)), Y = y => m.t + ih * (1 - (fy(y) - fy0) / (fy1 - fy0));
     // date axes: two years or more label each year on its January 1 (2021, 2022); shorter spans name the month
     // and the full year (Sep 2026), never a two-digit year that reads as a day. Dates are UTC midnight.
     const years = opts.xIsDate && !opts.xFmt && !opts.xTicks && (x1 - x0) >= 2 * 365.25 * 864e5;
@@ -386,7 +403,7 @@ const FA = (() => {
     const tipFmt = opts.tipFmt || (opts.xIsDate ? (x => new Date(x).toLocaleDateString('en-US', {month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC'})) : xFmt);
     const yFmt = opts.yFmt || (y => num(y, 0));
     const xt = []; let lastX = null; for (const t of (opts.xTicks || yearTicks || [0, 1, 2, 3, 4, 5].map(k => x0 + (x1 - x0) * k / 5))) { const lab = xFmt(t); if (lab !== lastX) xt.push(t); lastX = lab; }
-    let g = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(opts.aria || 'chart')}">`;
+    let g = `<svg viewBox="0 0 ${W} ${H}" role="img" data-scale="${log ? 'log' : 'linear'}" aria-label="${esc((opts.aria || 'chart') + (log ? ', log scale' : ''))}">`;
     g += ticks.map(t => `<line x1="${m.l}" x2="${W - m.r}" y1="${Y(t).toFixed(1)}" y2="${Y(t).toFixed(1)}" stroke="var(--grid)"/>`).join('');
     g += ticks.map(t => `<text x="${m.l - 8}" y="${(Y(t) + 4).toFixed(1)}" text-anchor="end" font-size="11" fill="var(--muted)">${esc(yFmt(t))}</text>`).join('');
     g += xt.map(t => `<text x="${X(t).toFixed(1)}" y="${H - 8}" text-anchor="middle" font-size="11" fill="var(--muted)">${esc(xFmt(t))}</text>`).join('');
@@ -424,12 +441,12 @@ const FA = (() => {
       tip.show(ev, `<div style="color:var(--ink2);margin-bottom:3px">${esc(tipFmt(xn ?? xv))}</div>${rows}`); });
     hit.addEventListener('mouseleave', () => { cx.setAttribute('opacity', 0); tip.hide(); });
   };
-  // heatmap: opts = {rows:[labels], cols:[labels], values:[[..]], fmt, diverging (blue/red around 0), min, max}
+  // heatmap: opts = {rows:[labels], cols:[labels], values:[[..]], fmt, diverging (blue/red around 0), min, max, color (v -> css, overrides the scale)}
   const heatmap = (root, opts) => {
     const {rows, cols, values} = opts; const fmt = opts.fmt || (v => num(v, 2));
     const flat = values.flat().filter(isNum); let lo = opts.min ?? Math.min(...flat), hi = opts.max ?? Math.max(...flat);
     if (opts.diverging) { const a = Math.max(Math.abs(lo), Math.abs(hi)); lo = -a; hi = a; }
-    const color = v => { if (!isNum(v)) return 'var(--grid)'; const t = hi === lo ? 0.5 : (v - lo) / (hi - lo);
+    const color = opts.color ? (v => isNum(v) ? opts.color(v) : 'var(--grid)') : v => { if (!isNum(v)) return 'var(--grid)'; const t = hi === lo ? 0.5 : (v - lo) / (hi - lo);
       if (opts.diverging) { return t < 0.5 ? `color-mix(in oklab, var(--s1) ${Math.round((0.5 - t) * 2 * 100)}%, var(--grid))` : `color-mix(in oklab, var(--s8) ${Math.round((t - 0.5) * 2 * 100)}%, var(--grid))`; }
       return `color-mix(in oklab, var(--s1) ${Math.round(15 + t * 85)}%, var(--surface))`; };
     let h = '<div class="twrap"><table class="heat"><thead><tr><th class="l"></th>' + cols.map(c => `<th>${esc(c)}</th>`).join('') + '</tr></thead><tbody>';
@@ -461,8 +478,9 @@ const FA = (() => {
     const rest = [...extra, ...paras.slice(1).map(n => n.innerHTML)].map(h => ({target: null, title: 'How to read this page', html: `<p>${h}</p>`}));
     intro(root, {lead, steps: [...rest, ...steps]}); };
   // modal: FA.modal(html) opens an overlay; returns the modal element. Esc / backdrop / × close it.
+  // Closing one fires 'fa:overlay-closed' on document; FA.overlayOpen() says whether one is still open.
   const modal = html => { const ov = el('div', {class: 'overlay', role: 'dialog', 'aria-modal': 'true'}); const box = el('div', {class: 'modal'}, `<button class="x" aria-label="Close">×</button>${html}`);
-    ov.appendChild(box); document.body.appendChild(ov); const close = () => { ov.remove(); document.removeEventListener('keydown', onKey); };
+    ov.appendChild(box); document.body.appendChild(ov); const close = () => { if (!ov.isConnected) return; ov.remove(); document.removeEventListener('keydown', onKey); document.dispatchEvent(new Event('fa:overlay-closed')); };
     const onKey = e => { if (e.key === 'Escape') close(); }; document.addEventListener('keydown', onKey);
     ov.addEventListener('click', e => { if (e.target === ov) close(); }); box.querySelector('.x').addEventListener('click', close); box.querySelector('.x').focus(); armTerms(box); return box; };
   // card help: FA.help(card, {lead, sections}) -> one ⓘ button in the card's h2 opening a modal with the
@@ -496,9 +514,16 @@ const FA = (() => {
       return `<td class="${i === 1 && j === 1 ? 'base' : ''}" style="background:${bg};text-align:center">${t > 0 ? '▲' : t < 0 ? '▼' : i === 1 ? '=' : '≈'}</td>`; }).join('') + '</tr>'; });
     return h + `</tbody></table><ul class="readgrid-notes"><li>${o.highText || 'Blue cells are values above the price.'}</li><li>${o.lowText || 'Red cells are values below the price.'}</li><li>${o.baseText || 'The outlined cell is the base case.'}</li></ul></div>`; };
   // tour: FA.tour(steps) walks the reader through the page one step at a time.
-  // steps = [{target: '#css-selector' or null, title, html}]; a missing target is skipped, a null one shows no highlight.
+  // steps = [{target: '#css-selector' or null, title, html}]; a missing or hidden target is skipped, a null one shows no
+  // highlight. Targeted steps run in page order, whatever order a page's cards were arranged in; untargeted ones keep
+  // their slots.
   const tour = steps => {
-    const live = steps.filter(st => !st.target || document.querySelector(st.target)); if (!live.length) return;
+    const at = st => { const n = st.target && document.querySelector(st.target); return n && n.getClientRects().length ? n : null; };
+    const live = steps.filter(st => !st.target || at(st)); if (!live.length) return;
+    const slots = live.map((st, k) => st.target ? k : -1).filter(k => k >= 0);
+    const byPage = slots.map(k => live[k]).sort((a, b) => { const x = at(a), y = at(b);
+      return x === y ? 0 : x.compareDocumentPosition(y) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1; });
+    slots.forEach((k, j) => { live[k] = byPage[j]; });
     document.querySelectorAll('.tour-card').forEach(n => n.remove());
     let i = 0, lit = null; const card = el('div', {class: 'tour-card', role: 'dialog', 'aria-live': 'polite', 'aria-label': 'Page walkthrough'});
     document.body.appendChild(card);
@@ -512,9 +537,11 @@ const FA = (() => {
       card.querySelector('[data-a=next]').onclick = () => (i === live.length - 1 ? close() : go(i + 1)); card.querySelector('[data-a=next]').focus(); armTerms(card); };
     document.addEventListener('keydown', onKey); go(0); return card; };
   // intro: FA.intro(root, {lead, steps}) -- one plain sentence and a "How to read this page" button that starts the tour.
+  // A layer over the page (the live one) adds its own steps through window.FA_TOUR_EXTRA(), read when the tour starts.
   const intro = (root, o) => { const has = o.steps && o.steps.length;
     root.innerHTML = `<div class="intro"><p>${o.lead}</p>${has ? `<button class="btn" type="button">${esc(o.label || 'How to read this page')}</button>` : ''}</div>`;
-    if (has) root.querySelector('.btn').addEventListener('click', () => tour(o.steps)); armTerms(root); };
+    if (has) root.querySelector('.btn').addEventListener('click', () => tour([...(window.FA_TOUR_EXTRA ? window.FA_TOUR_EXTRA() : []), ...o.steps]));
+    armTerms(root); };
   const armAll = () => { armTerms(document); armHelp(document); };
   document.addEventListener('DOMContentLoaded', armAll); setTimeout(armAll, 0);
   // help targets: .card or section with a direct-child h2, outside modals and tour cards
@@ -543,8 +570,17 @@ const FA = (() => {
     if (e.type === 'keydown') { if (e.key !== 'Enter' && e.key !== ' ') return; e.preventDefault(); }
     const el = document.getElementById(a.dataset.summaryTarget); if (el && !el.hidden) el.scrollIntoView({behavior: 'smooth'}); };
   document.addEventListener('click', summaryJump); document.addEventListener('keydown', summaryJump);
-  return { S, money, moneyS, moneyC, niceTicks, tour, intro, pct, num, cls, esc, el, bars, donut, table, lines, heatmap, bindTip, tip, isNum, term, armTerms, explain, modal, help, armHelp, flow, readGrid, glossary: G };
+  const overlayOpen = () => !!document.querySelector('.overlay');
+  return { S, money, moneyS, moneyC, niceTicks, tour, intro, pct, num, cls, esc, el, bars, donut, table, lines, heatmap, bindTip, tip, isNum, term, armTerms, explain, modal, overlayOpen, help, armHelp, flow, readGrid, glossary: G };
 })();
+// A page script registers its parts: PAGE.add({bind(), draw()}). bind() runs once (listeners on fixed
+// elements, controls); draw() rebuilds the part's cards from window.DATA and is safe to call again, which
+// the live layer does on every tick. render() ends the page script with PAGE.bind(); PAGE.draw();
+window.PAGE = window.PAGE || (() => { const parts = []; let bound = false;
+  return {parts, add(part) { parts.push(part); return part; },
+    bind() { if (bound) return; bound = true; parts.forEach(p => { if (p.bind) p.bind(); }); },
+    // a redraw replaces glossary terms and h2 text: arm them again as the first load does
+    draw() { if (!parts.length) return; parts.forEach(p => { if (p.draw) p.draw(); }); FA.armTerms(document); FA.armHelp(document); }}; })();
 """
 
 
@@ -573,7 +609,7 @@ def render(title: str, data: dict, body: str, script: str, description: str | No
         f"{desc}{body}\n"
         f"<script>window.DATA = {payload}; window.GLOSSARY = {glossary};</script>\n"
         f"<script>{JS}</script>\n"
-        f"<script>{script}</script>\n"
+        f"<script>{script}\nPAGE.bind(); PAGE.draw();</script>\n"
     )
 
 
@@ -597,6 +633,211 @@ def standalone(fragment: str) -> str:
         f"{title}\n</head>\n<body>\n{rest}</body>\n</html>\n"
     )
 
+
+# The live layer: only ``live_document`` (the local live app) adds it; ``render`` never does.
+LIVE_CSS = """
+.live-status{position:sticky;top:0;z-index:8;display:flex;flex-wrap:wrap;gap:4px 14px;align-items:center;margin:-4px 0 10px;padding:6px 10px;
+ background:var(--surface);border:1px solid var(--ring);border-radius:6px;font-size:12.5px;color:var(--ink2)}
+.live-status[hidden]{display:none}.live-status [data-k=msg]{font-weight:600;color:var(--ink)}.live-status [data-k=hold]{color:var(--muted)}
+.live-status [data-k=banner]{flex-basis:100%;color:var(--warn);font-weight:600}
+.live-status.alert{border-color:color-mix(in oklab,var(--warn) 55%,var(--ring));border-left:4px solid var(--warn);background:color-mix(in oklab,var(--warn) 12%,var(--surface))}
+.live-status.alert [data-k=msg]{color:var(--warn)}
+.live-stamp{margin:0 0 6px;font-size:12px;color:var(--muted)}
+@keyframes fa-tick-up{from{background:color-mix(in oklab,var(--up) 32%,transparent)}to{background:transparent}}
+@keyframes fa-tick-down{from{background:color-mix(in oklab,var(--down) 32%,transparent)}to{background:transparent}}
+.tick-up{animation:fa-tick-up .8s ease-out;border-radius:3px}.tick-down{animation:fa-tick-down .8s ease-out;border-radius:3px}
+.live-status [data-k=upd]{color:var(--muted);font-variant-numeric:tabular-nums}
+.static-chip{margin-left:8px;padding:1px 7px;border:1px solid var(--ring);border-radius:999px;font-size:11px;font-weight:500;color:var(--muted);vertical-align:2px;white-space:nowrap}
+.static-chip[hidden]{display:none}
+@keyframes fa-live-pulse{50%{opacity:.3}}
+.live-chip{margin-left:8px;display:inline-flex;align-items:center;gap:5px;padding:1px 8px;border:1px solid color-mix(in oklab,var(--up) 45%,var(--ring));border-radius:999px;
+ background:color-mix(in oklab,var(--up) 12%,transparent);font-size:11px;font-weight:600;color:var(--up);vertical-align:2px;white-space:nowrap}
+.live-chip::before{content:"";width:6px;height:6px;border-radius:50%;background:currentColor;animation:fa-live-pulse 2s ease-in-out infinite}
+.live-chip[hidden]{display:none}
+.is-live{box-shadow:inset 3px 0 0 color-mix(in oklab,var(--up) 70%,transparent)}
+.arranged>.card{margin:0 0 24px}.arranged>.grid2{margin-bottom:24px}
+.is-fixed{box-shadow:inset 3px 0 0 color-mix(in oklab,var(--muted) 45%,transparent)}
+.is-news{box-shadow:inset 3px 0 0 var(--warn)}
+.tour-legend p{display:flex;align-items:center;flex-wrap:wrap;gap:6px}.tour-legend .live-chip,.tour-legend .static-chip{margin-left:0}
+.tl-edge{display:inline-block;width:4px;height:18px;border-radius:2px;margin-right:2px}.tl-edge.live{background:var(--up)}
+.tl-edge.fixed{background:color-mix(in oklab,var(--muted) 45%,transparent)}.tl-edge.news{background:var(--warn)}
+.stale{opacity:.45}
+@media (prefers-reduced-motion: reduce){.tick-up,.tick-down,.live-chip::before{animation:none}}
+"""
+
+LIVE_JS = r"""
+(() => {
+  const C = window.LIVE_CONFIG || {}, bar = document.getElementById('live-status');
+  if (!bar) return;
+  document.body.prepend(bar);
+  const part = k => bar.querySelector(`[data-k=${k}]`), msg = part('msg'), hold = part('hold'), banner = part('banner'), upd = part('upd');
+  const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  // the viewer's own time zone
+  const tm = iso => new Date(iso).toLocaleTimeString('en-US', {hour: 'numeric', minute: '2-digit'});
+  const tms = iso => new Date(iso).toLocaleTimeString('en-US', {hour: 'numeric', minute: '2-digit', second: '2-digit'});
+  const dm = iso => new Date(iso).toLocaleDateString('en-US', {month: 'short', day: 'numeric'});
+  // anything but a live session with fresh quotes reads as a warning: closed, no quotes, frozen, server stopped
+  const say = (text, alert = true, updated = '') => { msg.textContent = text; upd.textContent = updated; upd.hidden = !updated;
+    bar.hidden = false; bar.classList.toggle('alert', alert); };
+  // "read" is the accounts read the brief took, the same word the fixed cards' chips use; the date shows only on a later day
+  const day = iso => (dm(iso) === dm(new Date().toISOString()) ? '' : `${dm(iso)} `) + tm(iso);
+  if (C.holdings_as_of) { hold.textContent = `Accounts read ${day(C.holdings_as_of)}`;
+    hold.title = 'Shares, cash and the analysis stay as of this read; only prices update. Run the brief again to read the accounts anew.'; }
+  bar.hidden = !C.holdings_as_of;
+  let pending = null, frozen = false, quotes = {}, moved = {}, source = 'delayed', phase = 'session', now = Date.now(), lastSession = null;
+  // a cell is known by its symbol, its field and its place among cells with both
+  const key = n => n.dataset.live + '|' + (n.dataset.field || '');
+  const texts = () => { const m = new Map(); document.querySelectorAll('[data-live]').forEach(n => { const k = key(n); if (!m.has(k)) m.set(k, []); m.get(k).push(n.textContent); }); return m; };
+  const DIG = /\d[\d,]*(?:\.\d+)?/;
+  const signed = s => { const m = DIG.exec(s || ''); if (!m) return null; const v = parseFloat(m[0].replace(/,/g, ''));
+    return /[-−]\s*\$?$/.test(s.slice(0, m.index)) ? -v : v; };
+  // the number tweens inside the new text's own wording; texts whose wording differs just switch
+  const tween = (n, from, to) => { const a = DIG.exec(from), b = DIG.exec(to);
+    if (still || !a || !b || from.replace(DIG, '#') !== to.replace(DIG, '#') || n.childNodes.length !== 1 || n.firstChild.nodeType !== 3) return;
+    const x = parseFloat(a[0].replace(/,/g, '')), y = parseFloat(b[0].replace(/,/g, '')), dp = (b[0].split('.')[1] || '').length;
+    const fmt = v => v.toLocaleString('en-US', {minimumFractionDigits: dp, maximumFractionDigits: dp, useGrouping: b[0].includes(',') || Math.abs(y) < 1000});
+    const t0 = performance.now(), node = n.firstChild;
+    const step = t => { if (!node.isConnected || node.data === to) return; const k = Math.min(1, (t - t0) / 400);
+      node.data = k < 1 ? to.slice(0, b.index) + fmt(x + (y - x) * k) + to.slice(b.index + b[0].length) : to; if (k < 1) requestAnimationFrame(step); };
+    node.data = from; requestAnimationFrame(step);
+    setTimeout(() => { node.data = to; }, 450); };   // a hidden tab runs no frames: the number still lands
+  const flash = (n, up) => { if (still) return; n.classList.remove('tick-up', 'tick-down'); void n.offsetWidth; n.classList.add(up ? 'tick-up' : 'tick-down');
+    setTimeout(() => n.classList.remove('tick-up', 'tick-down'), 800); };
+  // The status bar names the sources and the update time; a price's own source and time are its hover text, so
+  // nothing beside a number appears or moves when quotes land. Stale means a quote stopped updating during the
+  // session: its time has not advanced for 3 minutes. A quote's age alone says nothing, since Yahoo serves some
+  // symbols 10-15 minutes late by design (VIX, Russell 2000, Treasury yields, futures) and they still move every
+  // minute. After the close every quote is old and its closing price is final, so nothing dims.
+  const marks = () => { Object.entries(quotes).forEach(([s, q]) => { if (q && q.as_of && (!moved[s] || moved[s].as_of !== q.as_of)) moved[s] = {as_of: q.as_of, at: now}; });
+    document.querySelectorAll('[data-live]').forEach(n => { const s = n.dataset.live, q = quotes[s];
+      if (q && q.as_of) n.title = `${q.realtime ? 'E*Trade real-time' : 'Yahoo, delayed'} · ${tm(q.as_of)}`;
+      n.classList.toggle('stale', phase === 'session' && !!q && !!moved[s] && now - moved[s].at > 180 * 1000); }); };
+  const flush = () => { const ev = pending; if (!ev) return; pending = null; quotes = ev.quotes || {};
+    const D = window.DATA || {}, into = 'totals' in D ? D : D.indices, der = ev.derived || {};
+    if (into && typeof into === 'object') Object.keys(der).forEach(k => { into[k] = der[k]; });
+    const before = texts();
+    try { PAGE.draw(); } catch (err) { console.error('live draw failed', err); }
+    const seen = new Map();
+    document.querySelectorAll('[data-live]').forEach(n => { const k = key(n), i = seen.get(k) || 0; seen.set(k, i + 1);
+      const old = (before.get(k) || [])[i], cur = n.textContent; if (old === undefined || old === cur) return;
+      const a = signed(old), b = signed(cur); if (a !== null && b !== null && a !== b) flash(n, b > a);
+      tween(n, old, cur); });
+    marks(); stamp(); };
+  const status = ev => {
+    if (ev.frozen) { say(''); banner.hidden = false; banner.textContent = `Built ${dm(C.built_at)}. Run the brief (or market analysis) to go live again.`; return; }
+    if (ev.phase === 'session') { if (!Object.keys(ev.quotes || {}).length) say('Delayed · no fresh quotes');
+      else say(ev.source === 'live' ? 'Live' : 'Delayed', false,
+        `Prices updated ${tms(ev.t)} (${ev.source === 'live' ? 'E*Trade real-time + Yahoo' : 'Yahoo'}, 1–15 min behind)`); }
+    else say(ev.close ? `Market closed · prices as of the ${tm(ev.close)} close`
+      : lastSession ? `Market closed · last tick ${tm(lastSession)}` : 'Market closed'); };
+  // Cards a page marks data-static hold figures read when the page was built: during a live session each carries a
+  // chip in its title, so a reader never takes them for live. Off session nothing is live and the bar says so.
+  const stamp = () => { const card = document.getElementById('summary-card');
+    if (card && C.built_at && !frozen) { let p = card.querySelector('.live-stamp'); if (!p) { p = document.createElement('p'); p.className = 'live-stamp'; card.prepend(p); }
+      p.textContent = `Analysis written ${tm(C.built_at)}; ` + (phase === 'session' ? "its figures don't update while prices do" : 'prices as of the close'); }
+    document.querySelectorAll('[data-static]').forEach(sec => { const h = sec.querySelector('h2'); if (!h || !C.built_at) return;
+      let c = h.querySelector('.static-chip'); if (!c) { c = document.createElement('span'); c.className = 'static-chip'; h.append(c); }
+      c.textContent = sec.dataset.static ? `${sec.dataset.static} as of ${tm(C.built_at)}` : `Not live · read ${tm(C.built_at)}`;
+      c.hidden = phase !== 'session' || frozen; });
+    // cards marked data-live-card redraw on every poll: during a session with quotes they carry a green Live chip, first
+    // in the title, and a green edge, so the eye finds what moves
+    const on = phase === 'session' && !frozen && Object.keys(quotes).length > 0;
+    document.querySelectorAll('[data-live-card]').forEach(sec => { const h = sec.querySelector('h2'); if (!h) return;
+      let c = h.querySelector('.live-chip'); if (!c) { c = document.createElement('span'); c.className = 'live-chip'; h.insertBefore(c, h.querySelector('.static-chip')); }
+      c.textContent = 'Live'; c.hidden = !on;
+      c.title = `Prices refresh every ${C.every || 15} seconds. ` + (source === 'live' ? 'E*Trade quotes are real-time; Yahoo quotes run 1–15 minutes behind.'
+        : 'Yahoo quotes run 1–15 minutes behind.') + ' Hover a price for its own time.'; });
+    // during the session every card and top tile carries an edge: green when it moves with prices, grey when fixed
+    // (the headline card keeps its own). A top tile is live when it holds a live price.
+    // Headlines take amber: what changed since the last brief, from the other skills.
+    document.querySelectorAll('.card:not(.summary-card), #tiles > .tile').forEach(n => {
+      const news = n.id === 'headlines-card', live = !news && (n.matches('[data-live-card]') || (n.matches('.tile') && !!n.querySelector('[data-live]')));
+      n.classList.toggle('is-news', on && news); n.classList.toggle('is-live', on && live); n.classList.toggle('is-fixed', on && !live && !news); }); };
+  // The walkthrough's steps for this layer: the status bar, and the kinds of card with a legend drawn in their own styles.
+  window.FA_TOUR_EXTRA = () => { const read = C.built_at ? tm(C.built_at) : 'build time';
+    const leg = (edge, chip, text) => `<p><span class="tl-edge ${edge}"></span>${chip}${text}</p>`;
+    return [
+      {target: '#live-status', title: 'Live prices', html: `<p>During US market hours the page refreshes prices every ${C.every || 15} seconds. "Prices updated" is the last refresh. E*Trade quotes are real-time; Yahoo quotes run 1–15 minutes behind. Hover a price for its own time.</p>` +
+        (C.holdings_as_of ? '<p>"Accounts read" is when the brief read your accounts. Shares, cash and the analysis stay as of then until the brief runs again.</p>' : '') +
+        '<p>Outside market hours the bar turns amber and names the close the prices come from.</p>'},
+      {target: '.arranged [data-live-card]', title: 'Kinds of card', html: '<div class="tour-legend">' +
+        (document.getElementById('headlines-card') ? leg('news', '<b>Headlines</b>', ' What changed since the last brief, from the other skills.') : '') +
+        leg('live', '<span class="live-chip">Live</span>', ' Moves with every price refresh.') +
+        leg('fixed', `<span class="static-chip">Not live · read ${read}</span>`, ' Read when the page was built; it stays put.') +
+        '<p>During market hours the cards run in that order, each group ranked by what matters most today. A card whose data is older than the prices sits lower, oldest last. A card with both chips mixes live prices with figures read earlier. Outside market hours nothing moves, so the edges and chips go away.</p></div>'},
+    ]; };
+  // Once, on the first event: during the session the cards run headlines, then live cards, then fixed ones; outside it
+  // headlines, then the rest together. Inside a group, cards on data older than the prices (data-stale-sessions) sort
+  // below current ones, oldest last; then the analysis's data-order ranks first, the rest keep page order.
+  // Cards pair two to a row within their group; a data-wide card takes the whole row without breaking a pair that waits
+  // for its second card, so a group's odd one out ends the group, full width.
+  // Done on load only, so nothing moves while someone reads.
+  let arranged = false;
+  const arrange = () => { arranged = true;
+    const order = ((document.getElementById('summary-card') || {}).dataset || {}).order;
+    const rank = new Map((order || '').split(' ').filter(Boolean).map((id, i) => [id, i]));
+    const all = [...document.querySelectorAll('.card')].filter(c => !c.classList.contains('summary-card') && !c.parentElement.closest('.card'));
+    if (!all.length) return;
+    const outer = n => { while (n.parentElement && n.parentElement.classList.contains('grid2')) n = n.parentElement; return n; };
+    const anchor = outer(all[0]), flow = document.createElement('div'); flow.className = 'arranged'; anchor.before(flow);
+    const group = c => c.id === 'headlines-card' ? 0 : phase !== 'session' || c.matches('[data-live-card]') ? 1 : 2;
+    const behind = c => +c.dataset.staleSessions || 0;   // sessions the card's data runs behind the prices; 0 when current
+    const key = (c, i) => [c.hidden ? 9 : group(c), behind(c), rank.has(c.id) ? rank.get(c.id) : 1000 + i];
+    const sorted = all.map((c, i) => ({c, k: key(c, i)})).sort((a, b) => a.k[0] - b.k[0] || a.k[1] - b.k[1] || a.k[2] - b.k[2]);
+    const wrappers = new Set(all.map(c => c.parentElement).filter(p => p.classList.contains('grid2')));
+    let held = null;
+    const put = (c, g) => { if (held && held.g !== g) { flow.append(held.c); held = null; }
+      if (g === 9 || c.hasAttribute('data-wide')) { flow.append(c); return; }
+      if (!held) { held = {c, g}; return; }
+      const pair = document.createElement('div'); pair.className = 'grid2 pair'; pair.append(held.c, c); flow.append(pair); held = null; };
+    sorted.forEach(({c, k}) => put(c, k[0]));
+    if (held) flow.append(held.c);
+    wrappers.forEach(w => { if (!w.querySelector('.card')) w.remove(); }); };
+  const apply = ev => { if (!ev || typeof ev !== 'object' || frozen) return;
+    if (ev.reload) { location.reload(); return; }   // the page was rebuilt on the server
+    if (ev.frozen) { frozen = true; pending = null; status(ev); stamp(); return; }
+    phase = ev.phase === 'session' ? 'session' : 'off'; now = Date.parse(ev.t) || Date.now(); source = ev.source === 'live' ? 'live' : 'delayed';
+    if (!arranged) arrange();
+    if (phase === 'session') lastSession = ev.t;
+    status(ev); stamp();
+    pending = ev;   // the latest event wins while a chart or modal is open
+    if (!FA.overlayOpen()) flush(); };
+  document.addEventListener('fa:overlay-closed', () => { if (!FA.overlayOpen()) flush(); });
+  let src = null, fails = 0;
+  const connect = () => { if (!C.stream_url || frozen) return;
+    src = new EventSource(C.stream_url);
+    src.onopen = () => { fails = 0; };
+    src.onmessage = m => { fails = 0; let ev; try { ev = JSON.parse(m.data); } catch (err) { return; } apply(ev); if (frozen) src.close(); };
+    src.onerror = () => { fails += 1;
+      if (fails >= 3) { src.close(); say('Server stopped. Run the brief to restart.'); return; }
+      say('Disconnected, retrying');
+      if (src.readyState === EventSource.CLOSED) setTimeout(connect, 3000); }; };
+  window.LIVE = {apply};
+  connect();
+})();
+"""
+
+
+def live_document(fragment: str, *, stream_url: str, built_at: str, holdings_as_of: str | None, every: int = 15) -> str:
+    """``standalone(fragment)`` with the live layer: a status bar and ``LIVE_JS``, before ``</body>``.
+
+    ``stream_url`` is the page's server-sent events stream; ``built_at`` and ``holdings_as_of`` are
+    ISO times the bar and the headline card show in the viewer's time zone; ``every`` is the session poll in seconds,
+    which the Live chips' hover text names.
+    """
+    doc = standalone(fragment)
+    cfg = json.dumps({"stream_url": stream_url, "built_at": built_at, "holdings_as_of": holdings_as_of, "every": every}, separators=(",", ":"))
+    cfg = cfg.replace("<", "\\u003c")
+    tail = (
+        f"<style>{LIVE_CSS}</style>\n"
+        '<div class="live-status" id="live-status" role="status"><span data-k="msg"></span>'
+        '<span data-k="upd" hidden></span><span data-k="hold"></span><span data-k="banner" hidden></span></div>\n'
+        f"<script>window.LIVE_CONFIG = {cfg};</script>\n<script>{LIVE_JS}</script>\n"
+    )
+    # <html data-live> tells the page's own first draw, which runs before the tail, that prices will move
+    doc = doc.replace('<html lang="en">', '<html lang="en" data-live>', 1)
+    i = doc.rfind("</body>")
+    return doc[:i] + tail + doc[i:] if i >= 0 else doc + tail
 
 def write(path: str | Path, html: str) -> Path:
     p = Path(path).expanduser()

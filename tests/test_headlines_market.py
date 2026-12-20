@@ -70,7 +70,7 @@ def test_cftc_extreme_and_cash_record_from_flows() -> None:
     assert hs[0]["url"] == "https://www.cftc.gov/MarketReports/CommitmentsofTraders/index.htm"
     assert hs[0]["answer"] == "Net +120,000 contracts, 22.5% of open interest, +8,000 on the week"
     assert hs[0]["why"] == ("Weekly CFTC positioning of hedge funds (leveraged funds) and institutions (asset managers) "
-                            "in futures; an extreme reading has more often preceded a reversal than a continuation.")
+                            "in futures; an extreme reading marks crowding, not a direction.")
     assert hs[1]["title"] == "Hedge funds are the most net short 10-year note futures in 52 weeks"
     assert hs[1]["answer"] == "Net -900,000 contracts, 41.2% of open interest, -30,000 on the week"
     assert hs[2]["title"] == "Money-fund cash 7310.00 billions of dollars, weekly is a one-year high (2026-09-10)"

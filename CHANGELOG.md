@@ -1,3 +1,28 @@
+# Changelog
+
+## 1.25.0
+
+- live pages, on by default: the market-analysis and portfolio-analysis pages open in a local app
+  on this Mac instead of being published to claude.ai. Prices tick during the US session
+  (E*Trade real-time, else delayed Yahoo) while the written analysis and holdings stay as of the
+  read. The app listens on 127.0.0.1 only, is off from 20:00 to 04:00 New York time (a run then
+  gets the static page) and stops after 30 idle minutes outside the session. A page built on an
+  earlier day opens frozen with a banner. `settings.py set pages.mode static` turns it off and
+  publishes a fixed claude.ai page as before; the get-started setup form asks which one to use.
+- scripts: new `live_server.py` (`ensure`, `status`, `stop`) in get-started; `snapshot.py` and
+  `brief.py` take `--keep-input PATH`. If `ensure` fails, the skills fall back to the static flow.
+- market page: the S&P 500 trend chart draws its price axis on a log scale, so equal heights are
+  equal percentage moves across 5, 10 and 20 years. The shared line chart takes `logY`.
+- live pages: the cards arrange once on load. Headlines come first, then live cards, then fixed
+  ones during the session, and one group outside it. Inside a group, cards whose data is two or
+  more trading sessions older than the page's prices sort below current ones, oldest last. The
+  analysis's `order` ranks the rest. Live cards carry a green Live chip and edge, and the
+  walkthrough highlights each part of the page in turn.
+- headline analysis: optional `cards` adds a "Today" line under each card it names.
+- market page: the positioning card adds a plain-language reading grounded in the research notes.
+- fixes: the market page ignores E*Trade's rolled previous close after the session;
+  statement-import skips buys, sells, dividends and splits with no symbol.
+
 ## 1.24.1
 
 - brief page: the Sector exposure card is now Sectors. Each sector's look-through exposure is one
@@ -14,7 +39,6 @@
   A rule of the same type the person wrote is left alone and reported in `watchlist_kept`.
 - watchlist: `summary_text` and alert output show a rule's label (or a plain title such as "Price at
   or above 152.47") instead of the store's field name, and `upsert_rule` accepts a `label`.
-# Changelog
 
 ## 1.23.0
 

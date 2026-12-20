@@ -387,6 +387,7 @@ def build(args: list[str]) -> dict:
     p.add_argument("--no-news", action="store_true")
     p.add_argument("--save", action="store_true")
     p.add_argument("--compare", action="store_true")
+    p.add_argument("--keep-input", dest="keep_input", default=None)
     ns = p.parse_args(args)
 
     hub = router.load()
@@ -499,6 +500,20 @@ def build(args: list[str]) -> dict:
     if summary_history:
         params["history"] = summary_history
     result = summary.run_summary(params)
+    keep_input_failed = False
+    if ns.keep_input:
+        # the live app re-runs the summary on this input with fresh quotes; a write failure never sinks the snapshot
+        try:
+            kept = {
+                "built_at": now.isoformat(timespec="seconds"),
+                "params": params,
+                "proxies": {c: q["proxy"] for c, q in quotes.items() if isinstance(q, dict) and q.get("proxy")},
+            }
+            path = Path(ns.keep_input)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(json.dumps(kept, default=str))
+        except (OSError, TypeError, ValueError):
+            keep_input_failed = True
     news: dict | None = None
     if not ns.no_news:
         movers = result.get("movers") or {}
@@ -528,6 +543,8 @@ def build(args: list[str]) -> dict:
         for s, v in asset_info.items()
     } if asset_info else {}
     result["flags"].extend(extra_flags)
+    if keep_input_failed:
+        result["flags"].append({"code": "LIVE_INPUT_UNAVAILABLE", "message": f"could not save the summary input to {ns.keep_input}; the live page cannot refresh from it"})
     result["flags"].extend(hub.unavailable_flags() + hub.duplicate_flags())
     out = {"as_of": now.isoformat(timespec="seconds"), "sources": sources, **result}
 

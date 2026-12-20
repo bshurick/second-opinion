@@ -459,6 +459,15 @@ def run_normalize(params: dict) -> dict:
         columns, entries, skipped = _csv_rows(rows, account_id, mapping)
     else:
         columns, (entries, skipped) = None, _snaptrade_rows(rows, account_id)
+    # tax.py and review.py reject these without a symbol, so one in the ledger fails both;
+    # E*Trade lists a provisional dividend this way, then reposts it with the symbol
+    kept = []
+    for e in entries:
+        if e["type"] in ("BUY", "SELL", "DIVIDEND", "SPLIT") and not e["symbol"]:
+            skipped.append({"row": e["_order"], "reason": f"{e['type']} with no symbol"})
+        else:
+            kept.append(e)
+    entries = kept
     entries.sort(key=lambda e: (e["date"], e["_order"]))
     for e in entries:
         e.pop("_order")

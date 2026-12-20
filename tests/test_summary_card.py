@@ -299,3 +299,39 @@ def test_for_you_jargon_check_covers_a_plain_string_and_topics(tmp_path):
 def test_jargon_stays_allowed_outside_for_you(tmp_path):
     summary = {**GOOD, "stands_out": "The VIX sits at its 85th percentile and leveraged funds hold the smallest short."}
     assert load(_write(tmp_path, summary), TARGETS)["stands_out"] == summary["stands_out"]
+
+
+def test_load_accepts_an_order_and_the_card_carries_it(tmp_path):
+    summary = {**GOOD, "order": ["sec-card", "flags-section"]}
+    assert load(_write(tmp_path, summary), TARGETS) == summary
+    assert 'data-order="sec-card flags-section"' in card_html(summary)
+    assert "data-order" not in card_html(GOOD)
+
+
+@pytest.mark.parametrize("order,rule", [
+    ([], "non-empty list"), ("sec-card", "non-empty list"), (["nope"], "unknown cards: nope"), (["sec-card", "sec-card"], "twice"),
+])
+def test_load_rejects_a_bad_order(tmp_path, order, rule):
+    with pytest.raises(InvalidInput, match=rule):
+        load(_write(tmp_path, {**GOOD, "order": order}), TARGETS)
+
+
+def test_load_accepts_card_notes_and_the_page_shows_each_under_its_title(tmp_path):
+    from second_opinion.summary_card import with_card_notes
+    summary = {**GOOD, "cards": {"sec-card": "Technology leads the week; communication services led today."}}
+    assert load(_write(tmp_path, summary), TARGETS) == summary
+    body = '<section class="card" id="sec-card"><h2>Sectors <span>x</span></h2><p class="sub">Each sector.</p></section>'
+    out = with_card_notes(body, summary)
+    assert '</h2><p class="card-today"><b>Today</b>Technology leads the week; communication services led today.</p><p class="sub">' in out
+    assert with_card_notes(body, GOOD) == body
+    with pytest.raises(InvalidInput, match="not on this page"):
+        with_card_notes(body, {**GOOD, "cards": {"flags-section": "Two notes."}})
+
+
+@pytest.mark.parametrize("cards,rule", [
+    ({}, "non-empty object"), (["sec-card"], "non-empty object"), ({"nope": "x"}, "unknown cards: nope"),
+    ({"sec-card": _words(21)}, "21 words"), ({"sec-card": "You should look."}, "forbidden word"), ({"sec-card": "[a](sec-card)"}, "cannot hold links"),
+])
+def test_load_rejects_bad_card_notes(tmp_path, cards, rule):
+    with pytest.raises(InvalidInput, match=rule):
+        load(_write(tmp_path, {**GOOD, "cards": cards}), TARGETS)

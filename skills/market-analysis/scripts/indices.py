@@ -20,6 +20,9 @@ label, error}]} with the fed funds rate (DFF), the 2- and 10-year Treasury
 yields (DGS2, DGS10) and the 30-year mortgage rate (MORTGAGE30US) from FRED over
 twenty years: every observation in the latest year, the last one of each week
 before it. A series FRED can't serve goes to unavailable; the rest still draw.
+FRED posts DGS10 a day late, so when ^TNX (the same yield) has a newer close, that
+close ends the line and the series carries intraday: {date, source: "^TNX"}. The
+2-year, fed funds and mortgage have no Yahoo quote and keep FRED's last day.
 ``--holdings`` adds top_holdings ([{symbol, name, weight_pct}], Yahoo's top
 ten, undated) to each sector row. Both feed render.py's charts and modals;
 leave them off when only the levels are needed.
@@ -79,12 +82,27 @@ def interest_rates(today: date | None = None) -> dict:
     return {"series": series, "unavailable": unavailable}
 
 
+def end_at_quote(rates: dict, snap: dict) -> None:
+    """Append today's ^TNX close to DGS10 when FRED has not posted that day yet."""
+    row = next((r for r in snap.get("rates") or [] if r.get("symbol") == "^TNX"), None)
+    hist = (row or {}).get("history") or []
+    last = (row or {}).get("last")
+    if not hist or not isinstance(last, (int, float)) or isinstance(last, bool):
+        return
+    day = hist[-1][0]
+    for s in rates["series"]:
+        if s["series"] == "DGS10" and s["points"][-1][0] < day:
+            s["points"].append([day, round(float(last), 3)])
+            s["intraday"] = {"date": day, "source": "^TNX"}
+
+
 def main(argv: list[str] | None = None) -> int:
     def run(args: list[str]) -> dict:
         flags = {k: True for k in ("history", "holdings") if f"--{k}" in args}
         snap = market.index_snapshot(**flags)
         if flags.get("history"):
             snap["interest_rates"] = interest_rates()
+            end_at_quote(snap["interest_rates"], snap)
         return snap
 
     return output.run(run, argv)

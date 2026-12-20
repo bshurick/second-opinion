@@ -106,11 +106,12 @@ Run with the Bash tool. These scripts print JSON.
 
 ```bash
 "${SNAPTRADE_PY:-python3}" "${CLAUDE_PLUGIN_ROOT}/skills/portfolio-analysis/scripts/brief.py" [snapshot.py flags...] [--no-headlines] [--timeout SECONDS] [--workers N]
-"${SNAPTRADE_PY:-python3}" "${CLAUDE_PLUGIN_ROOT}/skills/portfolio-analysis/scripts/snapshot.py" [--account ID ...] [--events] [--no-quotes] [--no-news] [--save] [--compare] [--partial]
+"${SNAPTRADE_PY:-python3}" "${CLAUDE_PLUGIN_ROOT}/skills/portfolio-analysis/scripts/snapshot.py" [--account ID ...] [--events] [--no-quotes] [--no-news] [--save] [--compare] [--partial] [--keep-input PATH]
 "${SNAPTRADE_PY:-python3}" "${CLAUDE_PLUGIN_ROOT}/skills/portfolio-analysis/scripts/summary.py" < input.json
 "${SNAPTRADE_PY:-python3}" "${CLAUDE_PLUGIN_ROOT}/skills/portfolio-analysis/scripts/render_brief.py" --in snapshot.json --out page.html [--summary summary.json] [--history history.json]
 "${SNAPTRADE_PY:-python3}" "${CLAUDE_PLUGIN_ROOT}/skills/portfolio-analysis/scripts/history_report.py" [--since YYYY-MM-DD] [--partial]
 "${SNAPTRADE_PY:-python3}" "${CLAUDE_PLUGIN_ROOT}/skills/portfolio-analysis/scripts/history.py" < input.json
+"${SNAPTRADE_PY:-python3}" "${CLAUDE_PLUGIN_ROOT}/skills/get-started/scripts/live_server.py" ensure --page brief=PAGE.html --brief-input KEEP.json [--no-open]
 ```
 
 | Script | What it does |
@@ -119,6 +120,7 @@ Run with the Bash tool. These scripts print JSON.
 | `snapshot.py` | The whole fetch in one go: accounts, positions, balances, prices, sectors, movers' news. |
 | `summary.py` | Pure math on data you already have. |
 | `render_brief.py` | Interactive page from a `snapshot.py` or `brief.py` result, with the headline analysis card when `--summary` is given and the "Performance vs. the market" card when `--history` is given. Prints `{"out", "title", "positions", "flags", "headlines"}`. |
+| `live_server.py` | In `live` mode: serves the rendered brief on this Mac (127.0.0.1) and ticks prices during the US session. `ensure --page brief=PAGE.html --brief-input KEEP.json [--no-open]` prints `{"url": {"brief"}, "pid", "port", "started"}`, or `{"live_off": true, "until"}` from 20:00 to 04:00 New York (nothing starts); exit 2 for bad arguments or a missing input, 5 when the server did not start or answer. |
 | `history_report.py` | Daily portfolio value rebuilt from the ledger, the time-weighted return per account and combined, and SPY, QQQ and DIA over the same dates. Writes new broker activity into `ledger.json` as it tops the ledger up. Run only by the summary flow. |
 | `history.py` | Pure math behind `history_report.py`. |
 
@@ -202,7 +204,7 @@ Every script prints JSON.
    | "The snapshot" again with no data change since the last one (no new trades, deposits or accounts) | `--compare` |
    | The first run after a material change (a trade, a deposit, a new account) | `--save`, so later comparisons have a baseline |
 
-2. Run `brief.py` once, with a Bash timeout of at least 300 seconds, writing the output to a file: `> DIR/snapshot.json`. DIR is the session scratchpad.
+2. Read the page mode: `settings.py get pages.mode --plain`. Run `brief.py` once, with a Bash timeout of at least 300 seconds, writing the output to a file: `> DIR/snapshot.json`. DIR is the session scratchpad. In `live` mode, add `--keep-input DIR/brief-input.json`.
 3. If the run exits non-zero, follow the exit code table and stop. A `coverage` row with status `failed` or `skipped` is not an error: it is information for the page and the reply's sources line, never a chat error and never a reason to rerun.
 4. Deliver the page:
    1. Write the headline analysis to `DIR/summary.json`, following the section below.
@@ -212,9 +214,8 @@ Every script prints JSON.
       - Exit 4 with code `ETRADE_REAUTH` is the same login handoff as `brief.py`; after it, rerun `history_report.py` once.
       - Any other non-zero exit: render without `--history` and tell the user in one line why the chart is missing. Ignore `DIR/history.json` from then on, including in the reply: it holds the error, not a history. `LEDGER_EMPTY` is exit 0: pass the file as usual.
    3. Run `render_brief.py --in DIR/snapshot.json --out DIR/portfolio-snapshot.html --summary DIR/summary.json --history DIR/history.json`, leaving off `--history` when step 2 failed.
-   4. Publish the HTML with the Artifact tool: icon dashboard, description "Portfolio brief as of DATE".
-   5. On later runs republish the same file path, so the link stays stable.
-   6. Reply with the page reply format below.
+   4. Deliver the page by mode. `static`: publish the HTML with the Artifact tool (icon dashboard, description "Portfolio brief as of DATE"), same file path each run. `live`: run `live_server.py ensure --page brief=DIR/portfolio-snapshot.html --brief-input DIR/brief-input.json`, no Artifact tool. If `ensure` fails, go static and say so in one line.
+   5. If `ensure` printed `live_off`, go static and say "Live pages are off until 4 AM Eastern; this run is static." Reply with the page reply format below. A live page opens at `url.brief` and ticks prices during the US session. Holdings stay as of the read time shown on the page; only prices are live.
 5. If the Artifact tool is not available in the session, follow the "No Artifact tool" rule: save the page with `local_page.py` and reply with the page format. The markdown fallback is the last resort.
 6. For a `--compare` run, present the delta against the saved snapshot instead of re-rendering every section.
 7. Offer the handoff. For each shown headline whose `ask` is non-empty, offer the `ask` verbatim. For anything else beyond the fixed layout, finish the brief first, then answer under "The analysis" below or hand off to the skill named in Background.
@@ -233,15 +234,15 @@ Every script prints JSON.
 
 ### The headline analysis
 
-A small card under the total tiles: a headline, "What stands out", "What to look into", a folded "What this means for you" and an optional chart to the right. The file is `{"headline", "stands_out", "look_into", "for_you", "chart", "chart_note"}`, where `for_you` is a list such as `[{"topic": "Cash", "text": "..."}]`.
+A small card under the total tiles: a headline, "What stands out", "What to look into", a folded "What this means for you" and an optional chart to the right. The file is `{"headline", "stands_out", "look_into", "for_you", "chart", "chart_note", "order", "cards"}`, where `for_you` is a list such as `[{"topic": "Cash", "text": "..."}]`.
 
 - Limits, which `render_brief.py` enforces: `headline` 20 words, `stands_out` 90 and `look_into` 90. `for_you` is one to three `{"topic", "text"}` points, each `topic` up to 4 words and each `text` up to 45, with no finance jargon. `for_you` is optional and the rest are required.
 - `chart` is optional, the one chart that shows the headline's point: `day_split` (stocks against funds on the day), `top_movers` (a few holdings made the day), `vs_market` (the day against the market; needs `--history`) or `mix` (where the money sits). `chart_note` (up to 25 words, needs `chart`) says why it fits.
-- Links take the form `[Sectors](sec-card)`, in `look_into` only, to these ids: `headlines-card`, `accounts-card`, `alloc-card`, `sector-card`, `movers-card`, `holdings-card`, `events-card`, `compare-card`, `flags-section`.
+- Links take the form `[Sectors](sec-card)`, in `look_into` only, to these ids: `headlines-card`, `accounts-card`, `alloc-card`, `sector-card`, `movers-card`, `holdings-card`, `events-card`, `compare-card`, `perf-card` (needs `--history`), `flags-section`. `order`, optional, lists the same ids: current data first, most unusual first, older data last. A live page sorts its card groups by it.
 - Every number comes from this run's script output, quoted as the script gives it. "What this means for you" rounds them the way a person says them.
 - Lead with what is unusual today, not a tour of the page. Say plainly when nothing stands out.
 - Separate data from inference, using words like "may" for inference.
-- Carry dates when a reading is older than the page's prices.
+- `cards` is optional: card id to one "Today" sentence, 20 words at most, on what matters there today. On a live card, name what to watch, never a figure that moves. Carry dates when a reading is older than the page's prices.
 - Name the bull and the bear side when reading a market condition or a security.
 - No buy, sell or hold call, and no forecast. `for_you` says what a reading does to the person's holdings, not what to do. It speaks plainly and picks only what matters most: read `references/what-this-means-for-you.md` before writing it. The forbidden verbs are rejected in every field.
 - `for_you` takes portfolio numbers only from a read taken on this run or today, never from memory. Non-numeric context from memory or the profile is allowed, such as a paycheck and stock awards both depending on one employer.
@@ -360,7 +361,7 @@ Hand off to the connect skill.
 
 In this order, then stop:
 
-1. The artifact link, or the saved page's `path`, on its own line.
+1. The artifact link, the live page's `url.brief` or the saved page's `path`, on its own line. For a live page, add one line: holdings are as of the read time shown on the page; only prices are live.
 2. The summary's `headline`, on one line.
 3. One line: Total `totals.total_value` · Cash and money-market funds `totals.cash_like` (`totals.cash_like_pct`) · Day `totals.day_change` (`totals.day_change_pct`, covers `totals.day_change_coverage` of holdings) · Unrealized `totals.unrealized_pnl`
 4. Headlines, only when `headlines` is present:
@@ -461,7 +462,7 @@ Stop there. Add no closing summary, and answer the question fully yourself.
 - Do not run accounts.py, portfolio.py, or quote.py as well. The snapshot already contains that data.
 - Deliver one of the published page, the saved page or the markdown fallback, never two.
 - No commentary, bull/bear framing, or opinions outside the Flags section and the headline analysis card.
-- Quotes are delayed, not live. Say so plainly if the user asks for "live" prices.
+- Quotes are delayed, not live, except E*Trade real-time quotes on a live page whose status bar says so. Say so plainly if the user asks for "live" prices.
 - A news story under a mover is dated context for the move, never stated as its cause.
 - If the user asks a follow-up question about the numbers, switch to the portfolio-analysis skill.
 - **No Artifact tool.** When the session has no Artifact tool, still render the page and skip only the publish step. Then run `"${SNAPTRADE_PY:-python3}" "${CLAUDE_PLUGIN_ROOT}/skills/get-started/scripts/local_page.py" --in PAGE.html` on the rendered file. It saves a standalone copy and opens it in the browser.

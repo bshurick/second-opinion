@@ -57,6 +57,7 @@ DEFAULTS: dict[str, Any] = {
     },
     "taxes": {"short_term_rate": 0.24, "long_term_rate": 0.15, "short_term_gain_policy": None},
     "guardrails": {"pre_buy_check": True},
+    "pages": {"mode": "live"},
     "replies": {"follow_ups": False, "pages": True},
     "lessons": False,
     "meta": {"seen_version": None, "migrated_from": [], "migration_warnings": [], "migrated_at": None, "retired": {}},
@@ -268,6 +269,7 @@ KEYS: dict[str, Key] = {
     "taxes.long_term_rate": Key(_d("taxes", "long_term_rate"), "Long-term rate", "tax rate on long-term gains", _rate),
     "taxes.short_term_gain_policy": Key(None, "Short-term gains", "hold or allow selling into short-term gains", _choice(GAIN_POLICIES, nullable=True)),
     "guardrails.pre_buy_check": Key(True, "Pre-buy check", "check a buy against the plan before ordering", _bool),
+    "pages.mode": Key(_d("pages", "mode"), "Pages: mode", "live (the default) serves the market and brief pages from a local app whose prices update during the session; static publishes a fixed claude.ai page", _choice(("live", "static"))),
     "replies.follow_ups": Key(False, "Follow-ups", "end replies with follow-up suggestions", _bool),
     "replies.pages": Key(True, "Pages", "publish long answers as pages", _bool),
     "lessons": Key(False, "Lessons", "learn from reviewed outcomes", _bool),
@@ -327,7 +329,7 @@ def _walk(doc: dict[str, Any], dotted: str) -> Any:
 
 def _validate(doc: dict[str, Any]) -> None:
     """Raise InvalidInput when a stored value fails its key's validation or the document's shape is wrong."""
-    for dotted in ("deep", "picker", "picker.growth", "plan", "plan.bands", "plan.sleeves", "taxes", "guardrails", "replies", "meta", "accounts"):
+    for dotted in ("deep", "picker", "picker.growth", "plan", "plan.bands", "plan.sleeves", "taxes", "guardrails", "pages", "replies", "meta", "accounts"):
         if not isinstance(_walk(doc, dotted), dict):
             raise InvalidInput(f"{dotted} must be an object")
     if not isinstance(doc["history"], list):
@@ -358,7 +360,29 @@ def _validate(doc: dict[str, Any]) -> None:
                 _lookup(f"plan.sleeves.{name}.{field}").parse(entry[field])
 
 
+# Keys whose stored value counts only when the person set it (a history entry). Saves write every
+# default into settings.json, so a default that later changes would otherwise stay pinned: 1.25.0
+# wrote ``pages.mode: static`` before the default became ``live``.
+_DEFAULT_UNLESS_CHOSEN = ("pages.mode",)
+
+
+def _unpin_defaults(doc: dict[str, Any]) -> dict[str, Any]:
+    chosen = {h.get("key") for h in doc.get("history") or [] if isinstance(h, dict)}
+    for key in _DEFAULT_UNLESS_CHOSEN:
+        if key not in chosen:
+            *parents, leaf = key.split(".")
+            node = doc
+            for part in parents:
+                node = node.setdefault(part, {})
+            node[leaf] = _d(*key.split("."))
+    return doc
+
+
 def load() -> dict[str, Any]:
+    return _unpin_defaults(_load())
+
+
+def _load() -> dict[str, Any]:
     """The settings, migrating the older files first while that has never run (``meta.migrated_at`` unset).
 
     An absent file is built from the old files. A file that exists without the marker (an installer
@@ -484,6 +508,11 @@ def glide_target(doc: dict[str, Any], name: str, today: date | None = None) -> f
 def depth() -> str:
     """The saved research depth, "standard" or "deep". Unreadable settings raise SETTINGS_CORRUPT."""
     return get("depth")
+
+
+def pages_mode() -> str:
+    """The saved pages mode, "live" or "static". Unreadable settings raise SETTINGS_CORRUPT."""
+    return get("pages.mode")
 
 
 def is_deep() -> bool:

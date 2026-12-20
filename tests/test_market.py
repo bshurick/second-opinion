@@ -329,8 +329,8 @@ def test_day_changes_skips_yahoo_when_hub_covers_everything(monkeypatch) -> None
         raise AssertionError("Yahoo should not be called")
 
     monkeypatch.setattr(market, "_yf", boom)
-    hub = HubStub([{"symbol": "AAPL", "price": 1.0, "previous_close": 1.0, "source": "etrade", "realtime": True}])
-    assert market.day_changes(["AAPL"], hub=hub) == {"AAPL": {"price": 1.0, "previous_close": 1.0, "source": "etrade"}}
+    hub = HubStub([{"symbol": "AAPL", "price": 1.0, "previous_close": 0.9, "source": "etrade", "realtime": True}])
+    assert market.day_changes(["AAPL"], hub=hub) == {"AAPL": {"price": 1.0, "previous_close": 0.9, "source": "etrade"}}
 
 
 class _AnalystTicker:

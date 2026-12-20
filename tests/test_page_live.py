@@ -1,0 +1,426 @@
+"""The live layer: repeatable draw in the Market and Brief renderers, live cells, and LIVE_JS."""
+from __future__ import annotations
+
+import copy
+import html as html_mod
+import json
+import re
+import subprocess
+
+from second_opinion import page
+from second_opinion.live import derive
+
+from page_dom import chrome_cmd, requires_chrome
+from scripts_util import PLUGIN_ROOT, load_script
+
+SAMPLES = PLUGIN_ROOT / "docs/samples"
+STREAM = "http://127.0.0.1:9/never"   # nothing listens: the source fails, LIVE.apply feeds the events
+BUILT = "2026-12-14T12:00:00-05:00"
+T = "2026-12-15T15:00:00+00:00"       # 10:00 in New York
+
+
+def _sample(name: str) -> dict:
+    return json.loads((SAMPLES / name).read_text(encoding="utf-8"))
+
+
+def _market(summary: bool = False) -> str:
+    return load_script("market-analysis/scripts/render.py").build(
+        _sample("market-flows.json"), _sample("market-indices.json"), _sample("market-summary.json") if summary else None)
+
+
+def _brief(summary: bool = False, history: bool = False) -> str:
+    return load_script("portfolio-analysis/scripts/render_brief.py").build(
+        _sample("portfolio-brief.json"), _sample("portfolio-brief-summary.json") if summary else None,
+        _sample("portfolio-brief-history.json") if history else None)
+
+
+def _live(fragment: str, holdings_as_of: str | None = None) -> str:
+    return page.live_document(fragment, stream_url=STREAM, built_at=BUILT, holdings_as_of=holdings_as_of)
+
+
+def _run(doc: str, tmp_path, probe: str, pre: str = "", budget: int = 6000):
+    """Open ``doc`` in headless Chrome; ``pre`` runs before the page scripts, ``probe`` (an async
+    function body) after load; its JSON result comes back."""
+    doc = doc.replace("<body>\n", f"<body>\n<script>{pre}</script>\n", 1)
+    runner = ('<script>window.addEventListener("load",()=>setTimeout(async()=>{let r;try{r=await (async()=>{' + probe +
+              '})();}catch(e){r={error:String(e&&e.stack||e)};}const s=document.createElement("pre");s.id="probe";'
+              's.textContent=JSON.stringify(r);document.body.appendChild(s);},100));</script>')
+    i = doc.rindex("</body>")
+    p = tmp_path / "live.html"
+    p.write_text(doc[:i] + runner + doc[i:], encoding="utf-8")
+    out = subprocess.run([*chrome_cmd(tmp_path, budget_ms=budget), "--window-size=1280,2000", "--dump-dom", p.as_uri()],
+                         capture_output=True, text=True, timeout=120)
+    m = re.search(r'<pre id="probe">(.*?)</pre>', out.stdout, re.S)
+    assert m, out.stderr[-800:]
+    r = json.loads(html_mod.unescape(m.group(1)))
+    assert not (isinstance(r, dict) and "error" in r), r
+    return r
+
+
+def _spx_event(**over) -> dict:
+    """A session event raising the S&P 500 one percent, its derived block from derive.market_derived."""
+    ind = _sample("market-indices.json")
+    spx = next(r for r in ind["indices"] if r["symbol"] == "^GSPC")
+    prev = spx["last"] / (1 + spx["day_change_pct"] / 100)
+    q = {"price": round(spx["last"] * 1.01, 2), "previous_close": prev, "change_pct": None, "source": "etrade", "realtime": True, "as_of": T}
+    q.update(over)
+    quotes = {"^GSPC": q}
+    ev = {"t": T, "phase": "session", "frozen": False, "source": "live", "quotes": quotes,
+          "derived": derive.market_derived(ind, derive.market_base(ind), quotes)}
+    return ev
+
+
+def _aapl_event() -> dict:
+    """A Brief event raising AAPL's price; the derived block is the sample's own with AAPL and the total moved."""
+    snap = _sample("portfolio-brief.json")
+    d = {k: copy.deepcopy(snap[k]) for k in derive.BRIEF_KEYS if k in snap}
+    a = next(p for p in d["positions"] if p["symbol"] == "AAPL")
+    a["price"] = round(a["price"] + 5, 2)
+    a["market_value"] = round(a["units"] * a["price"], 2)
+    d["totals"]["total_value"] = round(d["totals"]["total_value"] + a["units"] * 5, 2)
+    return {"t": T, "phase": "session", "frozen": False, "source": "live",
+            "quotes": {"AAPL": {"price": a["price"], "previous_close": a["price"] - 6, "change_pct": None, "source": "etrade", "realtime": True, "as_of": T}},
+            "derived": d}
+
+
+SPX_LAST = "document.querySelector('#indices [data-live=\"^GSPC\"][data-field=last]')"
+WAIT = "await new Promise(r => setTimeout(r, 600));"
+
+
+def test_static_render_has_no_live_script() -> None:
+    for html in (_market(), _brief(), _market(True), _brief(True)):
+        assert "EventSource" not in html and "LIVE_CONFIG" not in html
+        assert html.rstrip().endswith("PAGE.bind(); PAGE.draw();</script>")
+
+
+def test_live_document_is_the_standalone_page_plus_the_live_layer() -> None:
+    frag = _brief()
+    doc = page.live_document(frag, stream_url="/tok/stream/brief", built_at=BUILT, holdings_as_of="2026-12-14T14:40:00+00:00")
+    base = page.standalone(frag)
+    head = base[:base.rindex("</body>")].replace('<html lang="en">', '<html lang="en" data-live>', 1)
+    assert doc.startswith(head) and doc.rstrip().endswith("</body>\n</html>")
+    assert "data-live>" not in base   # the flag the brief's read-time line keys on is the live layer's alone
+    assert "EventSource" in doc and 'id="live-status"' in doc and '"/tok/stream/brief"' in doc
+    # a hostile config string cannot close the script
+    doc = page.live_document(frag, stream_url="/x</script><b>", built_at=BUILT, holdings_as_of=None)
+    assert "/x</script><b>" not in doc
+
+
+@requires_chrome
+def test_draw_is_idempotent(tmp_path) -> None:
+    # counts document click handlers, and listeners on the elements the page had before the redraws
+    pre = ("window.__n={doc:0,m:new WeakMap()};const ael=EventTarget.prototype.addEventListener;"
+           "EventTarget.prototype.addEventListener=function(t,f,o){if(this===document&&t==='click')__n.doc++;"
+           "__n.m.set(this,(__n.m.get(this)||0)+1);return ael.call(this,t,f,o);};")
+    # the first load drew before layout settled (a chart takes its card's width), so compare two redraws
+    probe = ("const els=[...document.querySelectorAll('*')],count=()=>[__n.doc,els.reduce((a,e)=>a+(__n.m.get(e)||0),0)].join('/');"
+             "const n1=count();PAGE.draw();const a=document.body.innerHTML,n2=count();"
+             "PAGE.draw();const b=document.body.innerHTML,n3=count();"
+             "return {same:a===b,counts:[n1,n2,n3],len:a.length,parts:PAGE.parts.length};")
+    for frag in (_market(True), _brief(True), _brief(True, history=True)):
+        r = _run(page.standalone(frag), tmp_path, probe, pre)
+        assert r["parts"] >= 2 and r["len"] > 1000
+        assert r["same"], "a second draw changed the page"
+        assert r["counts"][0] == r["counts"][1] == r["counts"][2], r["counts"]
+
+
+@requires_chrome
+def test_draw_keeps_sort_filter_and_range_choices(tmp_path) -> None:
+    probe = ("document.querySelector('#holdings th[data-key=symbol]').click();"
+             "const s=document.getElementById('acct');s.value=s.options[1].value;s.dispatchEvent(new Event('change'));"
+             "const before=[...document.querySelectorAll('#holdings tbody tr')].map(t=>t.textContent);PAGE.draw();"
+             "const after=[...document.querySelectorAll('#holdings tbody tr')].map(t=>t.textContent);"
+             "return {before,after,sort:document.querySelector('#holdings th[data-key=symbol]').getAttribute('aria-sort')};")
+    r = _run(page.standalone(_brief()), tmp_path, probe)
+    assert r["before"] == r["after"] and r["sort"] != "none"
+    probe = ("const chip=[...document.querySelectorAll('#trend-chart .controls button')].find(b=>b.textContent==='1 month');chip.click();"
+             "PAGE.draw();return [...document.querySelectorAll('#trend-chart .controls button')].filter(b=>b.getAttribute('aria-pressed')==='true').map(b=>b.textContent);")
+    assert _run(page.standalone(_market()), tmp_path, probe) == ["1 month"]
+
+
+@requires_chrome
+def test_live_markers_cover_tiles_and_positions(tmp_path) -> None:
+    probe = ("const tiles=[...document.querySelectorAll('#indices .mt')];"
+             "return {tiles:tiles.length,marked:tiles.filter(t=>t.querySelector('[data-live][data-field=last]')&&t.querySelector('[data-field=day]')&&t.querySelector('[data-field=week]')).length,"
+             "syms:tiles.map(t=>t.querySelector('[data-live]').dataset.live),spx:!!document.querySelector('#tiles [data-live=\"^GSPC\"][data-field=last]')};")
+    r = _run(page.standalone(_market()), tmp_path, probe)
+    assert r["tiles"] >= 14 and r["marked"] == r["tiles"] and r["spx"]
+    assert {"^GSPC", "^TNX", "GC=F", "BTC-USD"} <= set(r["syms"])
+    probe = ("const rows=[...document.querySelectorAll('#holdings tbody tr')];"
+             "return {rows:rows.length,marked:rows.filter(t=>['price','value','day'].every(f=>t.querySelector(`[data-live][data-field=${f}]`))).length,"
+             "total:!!document.querySelector('#tiles [data-live][data-field=total]'),day:!!document.querySelector('#tiles [data-live][data-field=day_change]'),"
+             "accts:document.querySelectorAll('#accounts [data-live][data-field=total]').length,acctRows:document.querySelectorAll('#accounts .acct-row').length};")
+    r = _run(page.standalone(_brief()), tmp_path, probe)
+    assert r["rows"] == 9 and r["marked"] == 9 and r["total"] and r["day"]
+    assert r["accts"] == r["acctRows"] >= 1
+
+
+@requires_chrome
+def test_live_event_updates_and_flashes(tmp_path) -> None:
+    ev = _spx_event()
+    want = f"{ev['quotes']['^GSPC']['price']:,.2f}"
+    probe = (f"const n0={SPX_LAST}.textContent;LIVE.apply({json.dumps(ev)});const c={SPX_LAST};const up=c.classList.contains('tick-up');"
+             f"{WAIT}const c2={SPX_LAST};"
+             "return {n0,up,text:c2.textContent,tile:document.querySelector('#tiles [data-live=\"^GSPC\"]').textContent,"
+             "status:document.querySelector('#live-status [data-k=msg]').textContent};")
+    r = _run(_live(_market(True)), tmp_path, probe)
+    assert r["n0"] != want and r["up"] and r["text"] == want and r["tile"] == want
+    ev = _aapl_event()
+    a = next(p for p in ev["derived"]["positions"] if p["symbol"] == "AAPL")
+    probe = (f"LIVE.apply({json.dumps(ev)});const up=document.querySelector('#holdings [data-live=AAPL][data-field=price]').classList.contains('tick-up');{WAIT}"
+             "return {up,price:document.querySelector('#holdings [data-live=AAPL][data-field=price]').textContent,"
+             "total:document.querySelector('#tiles [data-field=total]').textContent,"
+             "status:document.querySelector('#live-status').textContent,stamp:(document.querySelector('#summary-card .live-stamp')||{}).textContent};")
+    r = _run(_live(_brief(True), holdings_as_of="2026-12-14T14:40:00+00:00"), tmp_path, probe)
+    assert r["up"] and r["price"] == f"${a['price']:,.2f}"
+    assert r["total"] == f"${ev['derived']['totals']['total_value']:,.2f}"
+    assert re.search(r"^Live ?Prices updated \d{1,2}:\d{2}:\d{2} (AM|PM) \(E\*Trade real-time \+ Yahoo, 1–15 min behind\)", r["status"]), r["status"]
+    assert re.search(r"Accounts read Dec 14 \d{1,2}:\d{2} (AM|PM)", r["status"]), r["status"]
+    assert re.fullmatch(r"Analysis written \d{1,2}:\d{2} (AM|PM); its figures don't update while prices do", r["stamp"] or ""), r["stamp"]
+
+
+@requires_chrome
+def test_open_modal_survives_tick(tmp_path) -> None:
+    ev = _spx_event()
+    want = f"{ev['quotes']['^GSPC']['price']:,.2f}"
+    probe = ("document.querySelector('#indices button[data-sym=\"^GSPC\"]').click();"
+             "const chip=[...document.querySelectorAll('.overlay .controls button')].find(b=>b.textContent==='1 month');chip.click();"
+             f"const n0={SPX_LAST}.textContent;LIVE.apply({json.dumps(ev)});{WAIT}"
+             "const open=!!document.querySelector('.overlay'),pressed=chip.isConnected&&chip.getAttribute('aria-pressed'),"
+             f"during={SPX_LAST}.textContent;document.querySelector('.overlay .x').click();{WAIT}"
+             f"return {{open,pressed,n0,during,after:{SPX_LAST}.textContent,closed:!document.querySelector('.overlay')}};")
+    r = _run(_live(_market()), tmp_path, probe)
+    assert r["open"] and r["pressed"] == "true"
+    assert r["during"] == r["n0"], "the tick redrew under the open chart"
+    assert r["closed"] and r["after"] == want, "closing the chart did not apply the held tick"
+    ev = _aapl_event()
+    a = next(p for p in ev["derived"]["positions"] if p["symbol"] == "AAPL")
+    cell = "document.querySelector('#holdings [data-live=AAPL][data-field=price]')"
+    probe = (f"{cell}.closest('tr').click();const box=document.querySelector('.overlay .modal');LIVE.apply({json.dumps(ev)});{WAIT}"
+             f"const open=box.isConnected,during={cell}.textContent;box.querySelector('.x').click();{WAIT}return {{open,during,after:{cell}.textContent}};")
+    r = _run(_live(_brief()), tmp_path, probe)
+    assert r["open"] and r["during"] != r["after"] and r["after"] == f"${a['price']:,.2f}"
+
+
+@requires_chrome
+def test_source_time_and_stale_marks(tmp_path) -> None:
+    """The status bar names the source and the update time; a price's source and time are its hover text, never
+    text beside it, so nothing shifts when quotes land."""
+    delayed = _spx_event(realtime=False, source="yahoo")
+    delayed["source"] = "delayed"
+    mixed = _spx_event(realtime=False, source="yahoo")
+    mixed["quotes"]["^DJI"] = {**mixed["quotes"]["^GSPC"], "source": "etrade", "realtime": True}
+    # stale is a quote whose time stopped advancing for 3 minutes, not an old one: Yahoo serves VIX and yields 15 min late
+    late = "2026-12-15T14:45:00+00:00"
+    fresh = {**_spx_event(as_of=late), "t": T}
+    stuck = {**_spx_event(as_of=late), "t": "2026-12-15T15:03:30+00:00"}    # same bar 210 s later
+    moving = {**_spx_event(as_of="2026-12-15T14:49:00+00:00"), "t": "2026-12-15T15:03:45+00:00"}   # 15 min late, advancing
+    closed = {**stuck, "t": "2026-12-15T15:10:00+00:00", "phase": "closed"}   # after the close nothing dims
+    dji = "document.querySelector('[data-live=\"^DJI\"][data-field=last]')"
+    probe = (f"LIVE.apply({json.dumps(delayed)});"
+             "const d={msg:document.querySelector('#live-status [data-k=msg]').textContent,"
+             "upd:document.querySelector('#live-status [data-k=upd]').textContent,"
+             "tagged:document.querySelectorAll('.delayed').length,"
+             f"text:{SPX_LAST}.textContent,title:{SPX_LAST}.title}};"
+             f"LIVE.apply({json.dumps(mixed)});const m={{spx:{SPX_LAST}.title,dji:{dji}.title}};"
+             f"LIVE.apply({json.dumps(fresh)});const f={SPX_LAST}.classList.contains('stale');"
+             f"LIVE.apply({json.dumps(stuck)});const s={SPX_LAST}.classList.contains('stale');"
+             f"LIVE.apply({json.dumps(moving)});const mv={SPX_LAST}.classList.contains('stale');"
+             f"LIVE.apply({json.dumps(closed)});const c={SPX_LAST}.classList.contains('stale');"
+             "return {d,m,fresh:f,stale:s,moving:mv,closed:c,updClosed:document.querySelector('#live-status [data-k=upd]').hidden};")
+    r = _run(_live(_market()), tmp_path, probe)
+    d = r["d"]
+    assert d["msg"] == "Delayed"
+    assert re.fullmatch(r"Prices updated \d{1,2}:\d{2}:\d{2} (AM|PM) \(Yahoo, 1–15 min behind\)", d["upd"]), d["upd"]
+    assert d["tagged"] == 0 and "delayed" not in d["text"]
+    assert re.fullmatch(r"Yahoo, delayed · \d{1,2}:\d{2} (AM|PM)", d["title"]), d["title"]
+    assert r["m"]["spx"].startswith("Yahoo, delayed · ") and r["m"]["dji"].startswith("E*Trade real-time · ")
+    assert not r["fresh"] and r["stale"] and not r["moving"] and not r["closed"]
+    assert r["updClosed"]
+
+
+@requires_chrome
+def test_fixed_cards_say_they_are_not_live_during_the_session(tmp_path) -> None:
+    """A card whose figures were read at build time carries a chip while prices are live, and loses it after the close."""
+    chips = ("[...document.querySelectorAll('.static-chip')].filter(c => !c.hidden)"
+             ".map(c => c.closest('[data-static]').id + '|' + c.textContent)")
+    probe = (f"LIVE.apply({json.dumps(_aapl_event())});const on={chips};"
+             f"LIVE.apply({json.dumps({**_aapl_event(), 'phase': 'off'})});const off={chips};"
+             "return {on,off,asof:document.getElementById('asof').textContent,live:document.querySelectorAll('#tiles .static-chip, #accounts-card .static-chip, #holdings-card .static-chip').length};")
+    r = _run(_live(_brief()), tmp_path, probe)
+    on = dict(x.split("|", 1) for x in r["on"])
+    assert re.fullmatch(r"News as of \d{1,2}:\d{2} (AM|PM)", on.get("movers-card", "")), on
+    assert re.fullmatch(r"Not live · read \d{1,2}:\d{2} (AM|PM)", on.get("flags-section", "")), on
+    assert r["off"] == [] and r["live"] == 0
+    assert r["asof"].startswith("Read at ") and "real-time" not in r["asof"]
+    live = "[...document.querySelectorAll('.live-chip')].filter(c => !c.hidden).map(c => c.closest('[data-live-card]').id + '|' + c.textContent)"
+    edge = "[...document.querySelectorAll('.card.is-live')].map(n => n.id).sort()"
+    tiles = "[...document.querySelectorAll('#tiles > .tile')].map(t => t.classList.contains('is-live') ? 'live' : t.classList.contains('is-fixed') ? 'fixed' : '')"
+    bare = "document.querySelectorAll('.card:not(.summary-card):not(.is-live):not(.is-fixed):not(.is-news)').length"
+    news = "[...document.querySelectorAll('.is-news')].map(n => n.id)"
+    first = "document.querySelector('#movers-card h2').querySelector('.live-chip, .static-chip').className"
+    probe = (f"LIVE.apply({json.dumps(_aapl_event())});const on={live},edgeOn={edge},first={first},tilesOn={tiles},bare={bare},news={news},tip=document.querySelector('.live-chip').title;"
+             f"LIVE.apply({json.dumps({**_aapl_event(), 'phase': 'off'})});"
+             f"return {{on,edgeOn,first,tilesOn,bare,news,tip,off:{live},edgeOff:{edge},tilesOff:{tiles}}};")
+    r = _run(_live(_brief()), tmp_path, probe)
+    ids = ["accounts-card", "alloc-card", "holdings-card", "movers-card", "sector-card"]
+    assert sorted(r["on"]) == [f"{i}|Live" for i in ids] and r["edgeOn"] == ids
+    assert r["first"].startswith("live-chip")   # Live leads; movers' "News as of" follows
+    assert r["tip"].startswith("Prices refresh every 15 seconds. E*Trade quotes are real-time")
+    # every card and top tile has an edge in the session: green when it moves, grey when fixed; none after the close
+    assert r["bare"] == 0 and r["news"] == ["headlines-card"]   # headlines take amber
+    assert r["tilesOn"] == ["live", "fixed", "live", "live"]   # total, cash, day change, unrealized
+    assert r["off"] == [] and r["edgeOff"] == [] and set(r["tilesOff"]) == {""}
+
+
+@requires_chrome
+def test_session_event_without_quotes_says_no_fresh_quotes(tmp_path) -> None:
+    ev = {"t": T, "phase": "session", "frozen": False, "source": "delayed", "quotes": {}, "derived": {}}
+    probe = f"LIVE.apply({json.dumps(ev)});return document.querySelector('#live-status [data-k=msg]').textContent;"
+    assert _run(_live(_market()), tmp_path, probe) == "Delayed · no fresh quotes"
+
+
+@requires_chrome
+def test_reload_event_reloads_the_page(tmp_path) -> None:
+    pre = "if (!sessionStorage.getItem('loads')) sessionStorage.setItem('loads', '0'); sessionStorage.setItem('loads', String(+sessionStorage.getItem('loads') + 1));"
+    probe = ("if (sessionStorage.getItem('loads') === '1') { LIVE.apply({reload: true}); await new Promise(r => setTimeout(r, 5000)); }"
+             "return sessionStorage.getItem('loads');")
+    assert _run(_live(_market()), tmp_path, probe, pre, budget=12000) == "2"
+
+
+@requires_chrome
+def test_frozen_banner(tmp_path) -> None:
+    ev = {"t": T, "phase": "session", "frozen": True, "source": "live", "quotes": {}, "derived": {}}
+    tick = _spx_event()
+    probe = (f"const n0={SPX_LAST}.textContent;LIVE.apply({json.dumps(ev)});LIVE.apply({json.dumps(tick)});{WAIT}"
+             f"return {{banner:document.querySelector('#live-status [data-k=banner]').textContent,n0,n1:{SPX_LAST}.textContent,"
+             "stamp:!!document.querySelector('.live-stamp')};")
+    r = _run(_live(_market(True)), tmp_path, probe)
+    assert r["banner"] == "Built Dec 14. Run the brief (or market analysis) to go live again."
+    assert r["n1"] == r["n0"] and not r["stamp"]
+
+
+@requires_chrome
+def test_status_bar_reads_as_a_warning_outside_a_live_session(tmp_path) -> None:
+    session = _spx_event()
+    off = {**session, "phase": "off"}
+    empty = {**session, "quotes": {}, "source": "delayed"}
+    bar = "document.querySelector('#live-status')"
+    look = f"[{bar}.classList.contains('alert'), getComputedStyle({bar}).borderLeftColor]"
+    probe = (f"LIVE.apply({json.dumps(session)});const a={look};LIVE.apply({json.dumps(off)});const b={look};"
+             f"LIVE.apply({json.dumps(empty)});const c={look};return {{a,b,c}};")
+    r = _run(_live(_market()), tmp_path, probe)
+    assert r["a"][0] is False and r["b"][0] is True and r["c"][0] is True
+    assert r["a"][1] != r["b"][1]  # the warning edge shows
+
+
+@requires_chrome
+def test_market_closed_and_stopped_copy(tmp_path) -> None:
+    session = _spx_event()
+    ev = {**session, "phase": "off"}
+    msg = "document.querySelector('#live-status [data-k=msg]').textContent"
+    stamp = "(document.querySelector('#summary-card .live-stamp')||{}).textContent"
+    closed = {**ev, "close": "2026-12-15T21:00:00+00:00"}
+    probe = f"LIVE.apply({json.dumps(closed)});return {msg};"
+    assert re.fullmatch(r"Market closed · prices as of the \d{1,2}:\d{2} (AM|PM) close", _run(_live(_market()), tmp_path, probe))
+    probe = f"LIVE.apply({json.dumps(ev)});return {{msg:{msg},stamp:{stamp}}};"
+    r = _run(_live(_market(True)), tmp_path, probe)
+    assert r["msg"] == "Market closed"   # no session tick seen: no time
+    assert re.fullmatch(r"Analysis written \d{1,2}:\d{2} (AM|PM); prices as of the close", r["stamp"] or ""), r["stamp"]
+    probe = f"LIVE.apply({json.dumps(session)});LIVE.apply({json.dumps(ev)});return {msg};"
+    assert re.fullmatch(r"Market closed · last tick \d{1,2}:\d{2} (AM|PM)", _run(_live(_market()), tmp_path, probe))
+    # nothing listens on the stream port: after three failed reconnects the page stops trying
+    probe = "await new Promise(r => setTimeout(r, 15000));return document.querySelector('#live-status [data-k=msg]').textContent;"
+    assert _run(_live(_market()), tmp_path, probe, budget=30000) == "Server stopped. Run the brief to restart."
+
+
+@requires_chrome
+def test_concentration_fields_are_escaped(tmp_path) -> None:
+    snap = _sample("portfolio-brief.json")
+    c = snap["concentration"]
+    c["largest_position"]["symbol"] = "<b>x</b>"
+    c["largest_position"]["asset_class"] = "<i>fund</i>"
+    c["single_stock"]["largest"]["symbol"] = "<b>y</b>"
+    c["hhi_interpretation"] = "<u>hi</u>"
+    c["single_stock"]["hhi_interpretation"] = "<s>lo</s>"
+    frag = load_script("portfolio-analysis/scripts/render_brief.py").build(snap, None, None)
+    probe = "const c=document.getElementById('conc');return {tags:c.querySelectorAll('b,i,u,s').length,text:c.textContent};"
+    r = _run(page.standalone(frag), tmp_path, probe)
+    assert r["tags"] == 0
+    for raw in ("<b>x</b>", "<i>fund</i>", "<b>y</b>", "<u>hi</u>", "<s>lo</s>"):
+        assert raw in r["text"]
+
+
+@requires_chrome
+def test_short_volume_table_keeps_its_sort_across_draws(tmp_path) -> None:
+    flows = _sample("market-flows.json")
+    rows = [{"symbol": s, "date": "2026-12-14", "short_ratio": r, "short_ratio_avg": 40.0, "ratio_vs_avg": r - 40.0,
+             "short_volume": 1000, "total_volume": 2000, "days": 20} for s, r in (("AAA", 45.0), ("BBB", 35.0), ("CCC", 50.0))]
+    flows["short_volume"] = {"days": 20, "symbols": rows}
+    frag = load_script("market-analysis/scripts/render.py").build(flows, _sample("market-indices.json"), None)
+    probe = ("document.querySelector('#short th[data-key=symbol]').click();"
+             "const order=()=>[...document.querySelectorAll('#short tbody tr')].map(t=>t.cells[0].textContent);"
+             "const before=order();PAGE.draw();return {before,after:order()};")
+    r = _run(page.standalone(frag), tmp_path, probe)
+    assert r["before"] == r["after"] and r["before"][0] in ("AAA", "CCC")
+
+
+@requires_chrome
+def test_cards_arrange_once_by_group_then_the_analysis_order(tmp_path) -> None:
+    """In the session: headlines, live cards, fixed cards; outside it headlines, then the rest together. Inside a group
+    the summary's order ranks first. Cards pair within their group; wide ones take a row. Set once, on the first event."""
+    frag = _brief(True)
+    frag = frag.replace('id="summary-card"', 'id="summary-card" data-order="events-card sector-card"', 1)
+    assert 'data-order="events-card' in frag
+    rows = ("[...document.querySelector('.arranged').children].map(n => n.classList.contains('pair') ? "
+            "[...n.children].map(c => c.id).join('+') : n.id)")
+    session = _aapl_event()
+    probe = (f"LIVE.apply({json.dumps(session)});const s={rows};"
+             f"LIVE.apply({json.dumps({**session, 'phase': 'off'})});const again={rows};"
+             "return {s,again,old:document.querySelectorAll('.grid2:not(.pair)').length};")
+    r = _run(_live(frag), tmp_path, probe)
+    visible = [x for x in r["s"] if x != "compare-card"]   # hidden cards sit last, alone
+    head, rest = visible[0], visible[1:]
+    assert head == "headlines-card"
+    # the ranked sector card leads the live group, the rest in page order; wide cards take their own row and the odd
+    # narrow card (allocation) ends the group; events, ranked, leads the fixed group
+    assert rest[:4] == ["sector-card+accounts-card", "movers-card", "holdings-card", "alloc-card"], rest
+    assert rest[4].split("+")[0] == "events-card", rest
+    assert r["again"] == r["s"] and r["old"] == 0   # nothing moves on later events
+
+    probe = f"LIVE.apply({json.dumps({**session, 'phase': 'off'})});return {rows};"
+    off = [c for row in _run(_live(frag), tmp_path, probe) for c in row.split("+")]
+    assert off[0] == "headlines-card" and off[1:3] == ["events-card", "sector-card"]   # one mixed group after the close
+
+
+@requires_chrome
+def test_stale_cards_sort_below_current_ones_oldest_last(tmp_path) -> None:
+    """A card marked as running sessions behind the prices sorts below every current card in its group, the oldest
+    last, even when the analysis ranks it first."""
+    frag = re.sub(r'\s?data-(order|stale-sessions)="[^"]*"', "", _market(True))
+    frag = frag.replace('id="summary-card"', 'id="summary-card" data-order="pos-card cash-card trend-card"', 1)
+    frag = frag.replace('id="pos-card"', 'id="pos-card" data-stale-sessions="2"', 1).replace('id="cash-card"', 'id="cash-card" data-stale-sessions="5"', 1)
+    rows = ("[...document.querySelector('.arranged').children].filter(n => !n.hidden).map(n => n.classList.contains('pair') ? "
+            "[...n.children].filter(c => !c.hidden).map(c => c.id).join('+') : n.id)")
+    probe = f"LIVE.apply({json.dumps({**_spx_event(), 'phase': 'off'})});return {rows};"
+    order = [c for row in _run(_live(frag), tmp_path, probe) for c in row.split("+") if c]
+    assert order.index("trend-card") < order.index("pos-card") < order.index("cash-card"), order
+    assert order[-1] == "cash-card", order
+
+
+@requires_chrome
+def test_walkthrough_highlights_each_part_in_page_order(tmp_path) -> None:
+    """The tour outlines a part of the page at every step, in the order the arranged page shows them, and the live
+    layer adds the status bar and a legend of the kinds of card."""
+    probe = (f"LIVE.apply({json.dumps(_aapl_event())});document.querySelector('#explain .btn').click();"
+             "const out=[];for(let k=0;k<30;k++){const c=document.querySelector('.tour-card');if(!c)break;"
+             "const lit=document.querySelector('.tour-on');out.push({title:c.querySelector('h3').textContent,lit:lit?(lit.id||lit.className):null,"
+             "y:lit?lit.getBoundingClientRect().top+scrollY:null,legend:!!c.querySelector('.tour-legend .live-chip')});"
+             "c.querySelector('[data-a=next]').click();}return out;")
+    steps = _run(_live(_brief(True)), tmp_path, probe)
+    titles = [s["title"] for s in steps]
+    assert titles[0] == "Live prices" and "Kinds of card" in titles and titles[-1] == "Flags", titles
+    assert all(s["lit"] for s in steps), steps   # every step outlines something
+    ys = [s["y"] for s in steps]
+    assert ys == sorted(ys), list(zip(titles, ys))   # down the page, as arranged
+    assert next(s for s in steps if s["title"] == "Kinds of card")["legend"]

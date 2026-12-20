@@ -2283,3 +2283,35 @@ def test_summary_proxied_account_day_change_is_estimated() -> None:
     row = _account_row(load_script("portfolio-analysis/scripts/summary.py").run_summary(params), "a")
     assert row["day_change_estimated"] is True
     assert row["day_change"] == pytest.approx(4000 - 4000 / 1.01, abs=0.01)
+
+
+def test_keep_input_writes_summary_params(monkeypatch, tmp_path, capsys) -> None:
+    _proxy_quote_setup(monkeypatch, _proxy_day_changes)
+    dest = tmp_path / "live" / "si.json"
+    rc, out = run_json(load_script("portfolio-analysis/scripts/snapshot.py"), ["--no-news", "--events", "--keep-input", str(dest)], capsys)
+    assert rc == 0, out
+    saved = json.loads(dest.read_text())
+    assert saved["built_at"] == out["as_of"]
+    assert saved["proxies"] == {"QBN5": "VOO"}
+    snap = load_script("portfolio-analysis/scripts/snapshot.py")
+    again = snap.summary.run_summary(saved["params"])
+    assert again["totals"] == out["totals"]
+    assert not any(f["code"] == "LIVE_INPUT_UNAVAILABLE" for f in out["flags"])
+
+
+def test_keep_input_write_failure_flags_and_keeps_the_snapshot(monkeypatch, tmp_path, capsys) -> None:
+    _proxy_quote_setup(monkeypatch, _proxy_day_changes)
+    blocker = tmp_path / "file"
+    blocker.write_text("x")
+    rc, out = run_json(load_script("portfolio-analysis/scripts/snapshot.py"), ["--no-news", "--keep-input", str(blocker / "si.json")], capsys)
+    assert rc == 0, out
+    assert any(f["code"] == "LIVE_INPUT_UNAVAILABLE" for f in out["flags"])
+    assert out["totals"]["total_value"]
+
+
+def test_brief_no_headlines_passes_keep_input_through(monkeypatch, tmp_path, capsys) -> None:
+    _proxy_quote_setup(monkeypatch, _proxy_day_changes)
+    dest = tmp_path / "si.json"
+    rc, out = run_json(load_script("portfolio-analysis/scripts/brief.py"), ["--no-headlines", "--no-news", "--keep-input", str(dest)], capsys)
+    assert rc == 0, out
+    assert json.loads(dest.read_text())["built_at"] == out["as_of"]

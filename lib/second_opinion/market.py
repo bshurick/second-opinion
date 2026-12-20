@@ -505,18 +505,55 @@ def _dated_closes(df: Any, symbol: str) -> list[tuple[str, float]]:
         return []
 
 
-def day_changes(symbols: list[str], hub: Any = None) -> dict[str, dict[str, Any]]:
+def _direct_previous_close(r: dict[str, Any]) -> float | None:
+    """A direct quote's previous close, or None when it equals the price.
+
+    After the close E*Trade rolls ``previousClose`` to the day's own close, so every stock and ETF
+    reads as unchanged (seen 2026-12-15 22:11 New York: VOO 633.02 / 633.02, Yahoo's Dec 14 close
+    641.02). A fund quote keeps the prior NAV. A real unchanged price is rare and costs only a lookup.
+    """
+    pc = r.get("previous_close")
+    if pc is None or float(pc) == float(r["price"]):
+        return None
+    return float(pc)
+
+
+def _last_session(now: datetime) -> date:
+    """The New York date of the latest session that has opened at ``now``."""
+    from second_opinion.live.clock import NY, OPEN, is_trading_day
+
+    t = now.astimezone(NY)
+    d = t.date() if t.time() >= OPEN else t.date() - timedelta(days=1)
+    while not is_trading_day(d):
+        d -= timedelta(days=1)
+    return d
+
+
+def day_changes(symbols: list[str], hub: Any = None, now: datetime | None = None) -> dict[str, dict[str, Any]]:
     """Last and previous close per symbol: direct broker quotes first, then ONE batched Yahoo download.
 
+    A direct quote whose previous close equals its price (see ``_direct_previous_close``) keeps its
+    price and takes the last Yahoo close dated before the latest session (``now``, default the wall
+    clock); with no such close it stays as the broker gave it.
     Symbols with fewer than two closes in the window (and no usable direct quote) are omitted.
     """
     syms = _unique_upper(symbols)
     if not syms:
         return {}
     out: dict[str, dict[str, Any]] = {}
+    rolled: dict[str, dict[str, Any]] = {}
     for s, r in _direct_quotes(hub, syms).items():
-        if r.get("previous_close") is not None:
-            out[s] = {"price": float(r["price"]), "previous_close": float(r["previous_close"]), "source": str(r["source"]) if r.get("source") else None}
+        if r.get("previous_close") is None:
+            continue
+        row = {"price": float(r["price"]), "previous_close": float(r["previous_close"]), "source": str(r["source"]) if r.get("source") else None}
+        if _direct_previous_close(r) is None:
+            rolled[s] = row
+        else:
+            out[s] = row
+    if rolled:
+        prior = previous_closes(list(rolled), _last_session(now or datetime.now(timezone.utc)))
+        for s, row in rolled.items():
+            out[s] = {**row, "previous_close": prior[s]} if s in prior else row
     rest = [s for s in syms if s not in out]
     if rest:
         df = _yf().download(rest, period="5d", interval="1d", group_by="ticker", auto_adjust=False, progress=False, threads=True)
@@ -524,6 +561,102 @@ def day_changes(symbols: list[str], hub: Any = None) -> dict[str, dict[str, Any]
             closes = _closes(df, s)
             if len(closes) >= 2:
                 out[s] = {"price": closes[-1], "previous_close": closes[-2], "source": "yahoo"}
+    return out
+
+
+def _dated_bars(df: Any, symbol: str, daily: bool = False) -> list[tuple[Any, float]]:
+    """``(timestamp, close)`` pairs with a non-null close.
+
+    Intraday timestamps are New York aware (naive ones are read as New York). Daily bars keep their own
+    timezone (or none), so ``ts.date()`` is the bar's own calendar date (BTC-USD bars are UTC midnight).
+    """
+    from second_opinion.live.clock import NY
+
+    if df is None or getattr(df, "empty", True):
+        return []
+    try:
+        cols = df.columns
+        if getattr(cols, "nlevels", 1) > 1:
+            if symbol not in cols.get_level_values(0):
+                return []
+            series = df[symbol]["Close"]
+        else:
+            series = df["Close"]
+        series = series.dropna()
+        out = []
+        for ts, v in zip(series.index, series.tolist()):
+            ts = ts.to_pydatetime() if hasattr(ts, "to_pydatetime") else ts
+            if not daily:
+                ts = ts.replace(tzinfo=NY) if ts.tzinfo is None else ts.astimezone(NY)
+            out.append((ts, float(v)))
+        return out
+    except Exception:  # noqa: BLE001 - a malformed frame means no price
+        return []
+
+
+def previous_closes(symbols: list[str], today: date) -> dict[str, float]:
+    """Last non-null daily close dated before ``today`` (New York date) per symbol, from ONE batched download."""
+    syms = _unique_upper(symbols)
+    if not syms:
+        return {}
+    df = _yf().download(syms, period="7d", interval="1d", group_by="ticker", auto_adjust=False, progress=False, threads=True)
+    out: dict[str, float] = {}
+    for s in syms:
+        prior = [v for ts, v in _dated_bars(df, s, daily=True) if ts.date() < today]
+        if prior:
+            out[s] = round(prior[-1], 4)
+    return out
+
+
+def _hub_symbol(s: str) -> bool:
+    """Plain equity/fund tickers go to the broker hub; indices (``^``), futures/FX (``=``) and crypto (``-USD``) don't."""
+    return not (s.startswith("^") or "=" in s or s.endswith("-USD"))
+
+
+def live_quotes(symbols: list[str], hub: Any, prev: dict[str, float], now: datetime | None = None) -> dict[str, dict[str, Any]]:
+    """Intraday price per symbol: direct broker quotes first, then the last 1-minute Yahoo bar (ONE download).
+
+    ``previous_close``: a direct quote's own value (the broker's official prior close) wins; ``prev`` (see
+    ``previous_closes``) is used when the row lacks it or it equals the price (a rolled close, see
+    ``_direct_previous_close``), and for every Yahoo row.
+    A symbol with no price or no previous close is omitted, and so is a Yahoo row whose last bar is not
+    dated today in New York (``now``, default the wall clock): on a weekend, holiday or before the open
+    that bar is the prior session's, whose price is the previous close itself.
+    Only plain equity/fund symbols are asked of the hub. A Yahoo ``as_of`` is the bar's end (start + 60 s).
+    """
+    from second_opinion.live.clock import NY
+
+    syms = _unique_upper(symbols)
+    if not syms:
+        return {}
+    now = now or datetime.now(timezone.utc)
+    today = now.astimezone(NY).date()
+    out: dict[str, dict[str, Any]] = {}
+
+    def row(price: float, pc: Any, source: str, realtime: bool, as_of: str) -> dict[str, Any] | None:
+        if pc is None or float(pc) == 0:
+            return None
+        pc = float(pc)
+        return {"price": price, "previous_close": pc, "change_pct": round((price / pc - 1) * 100, 4), "source": source, "realtime": realtime, "as_of": as_of}
+
+    stamp = now.isoformat()
+    for s, r in _direct_quotes(hub, [s for s in syms if _hub_symbol(s)]).items():
+        pc = _direct_previous_close(r)
+        q = row(float(r["price"]), pc if pc is not None else prev.get(s, r.get("previous_close")), str(r.get("source") or "etrade"), bool(r.get("realtime")), stamp)
+        if q:
+            out[s] = q
+    rest = [s for s in syms if s not in out]
+    if rest:
+        df = _yf().download(rest, period="1d", interval="1m", group_by="ticker", auto_adjust=False, prepost=False, progress=False, threads=True)
+        for s in rest:
+            bars = _dated_bars(df, s)
+            if bars:
+                ts, price = bars[-1]
+                if ts.date() != today:
+                    continue
+                q = row(round(price, 4), prev.get(s), "yahoo", False, (ts + timedelta(seconds=60)).isoformat())
+                if q:
+                    out[s] = q
     return out
 
 

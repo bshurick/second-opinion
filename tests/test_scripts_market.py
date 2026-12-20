@@ -4,7 +4,7 @@ import json
 
 import pytest
 
-from scripts_util import load_script, run_json
+from scripts_util import PLUGIN_ROOT, load_script, run_json
 from second_opinion import market
 from page_dom import assert_page_help, render_and_audit, requires_chrome
 
@@ -158,6 +158,38 @@ def test_market_render_accepts_either_input_alone(tmp_path, capsys) -> None:
     (tmp_path / "indices.json").write_text(json.dumps(INDICES))
     rc, res = run_json(load_script("market-analysis/scripts/render.py"), ["--indices", str(tmp_path / "indices.json"), "--out", str(tmp_path / "b.html")], capsys)
     assert rc == 0 and res["contracts"] == 0 and res["indices"] == 2
+
+
+def _render_html(tmp_path, capsys, flows, indices) -> str:
+    args = ["--out", str(tmp_path / "s.html")]
+    if flows is not None:
+        (tmp_path / "flows.json").write_text(json.dumps(flows))
+        args += ["--in", str(tmp_path / "flows.json")]
+    if indices is not None:
+        (tmp_path / "indices.json").write_text(json.dumps(indices))
+        args += ["--indices", str(tmp_path / "indices.json")]
+    rc, _ = run_json(load_script("market-analysis/scripts/render.py"), args, capsys)
+    assert rc == 0
+    return (tmp_path / "s.html").read_text()
+
+
+def test_market_render_marks_cards_older_than_the_prices(tmp_path, capsys) -> None:
+    """Prices to Fri 2026-12-18: positioning of Wed 12-16 is two sessions behind, ETF flows of Thu 12-17 one."""
+    indices = {**INDICES, "trend": {**INDICES["trend"], "as_of": "2026-12-18"}}
+    flows = {**FLOWS, "positioning": {**FLOWS["positioning"], "report_date": "2026-12-16"},
+             "etf_flows": {**FLOWS["etf_flows"], "as_of": "2026-12-17"}, "cash": {**FLOWS["cash"], "date": "2026-11-10"}}
+    html = _render_html(tmp_path, capsys, flows, indices)
+    assert 'id="pos-card" data-stale-sessions="2"' in html
+    assert 'id="cash-card" data-stale-sessions="' in html
+    assert 'id="etf-card" data-stale-sessions' not in html
+
+
+def test_market_render_marks_nothing_without_prices_or_dates(tmp_path, capsys) -> None:
+    assert "data-stale-sessions" not in _render_html(tmp_path, capsys, FLOWS, None)
+    indices = {**INDICES, "trend": {**INDICES["trend"], "as_of": "2026-12-18"}}
+    flows = {**FLOWS, "positioning": {"error": "x", "code": "Y"}, "cash": {**FLOWS["cash"], "date": None},
+             "etf_flows": {**FLOWS["etf_flows"], "as_of": "not a date"}, "short_volume": {"days": 20, "symbols": [{"symbol": "AAPL", "date": None}]}}
+    assert "data-stale-sessions" not in _render_html(tmp_path, capsys, flows, indices)
 
 
 def test_market_render_rejects_wrong_or_missing_input(tmp_path, capsys) -> None:
@@ -398,7 +430,9 @@ _PROBE = """<script>window.addEventListener('load', () => setTimeout(() => {
   const q = (s, r) => [...(r || document).querySelectorAll(s)], out = {};
   const modal = b => { b.click(); const m = document.querySelector('.overlay .modal'); const r = {text: m.innerText, chips: q('button.chip', m).map(x => x.textContent), paths: q('svg path', m).length}; m.querySelector('.x').click(); return r; };
   const tc = document.getElementById('trend-chart');
-  out.trend = q('button.chip', tc).map(b => { b.click(); return [b.textContent, b.getAttribute('aria-pressed'), q('.legend span', tc).length, tc.querySelector('p.note').textContent]; });
+  out.trend = q('button.chip', tc).map(b => { b.click(); const svg = tc.querySelector('svg');
+    return [b.textContent, b.getAttribute('aria-pressed'), q('.legend span', tc).length, tc.querySelector('p.note').textContent,
+      svg.getAttribute('data-scale'), q('text[text-anchor="end"]', svg).map(t => [t.textContent, +t.getAttribute('y')])]; });
   out.names = q('#indices button[data-sym]').map(b => b.textContent);
   out.index = out.names.length ? modal(q('#indices button[data-sym]')[0]) : null;
   out.sectors = q('#sectors button[data-sym]').map(b => b.textContent);
@@ -441,6 +475,22 @@ def test_market_page_zooms_the_trend_and_opens_name_and_sector_modals(tmp_path, 
 
 
 @requires_chrome
+def test_market_page_draws_the_trend_on_a_log_scale(tmp_path, capsys) -> None:
+    """Twenty years of weeks rising eightfold: equal ratios get equal heights, so 1,000 to 2,000 spans more than 2,000 to 3,000."""
+    ind = _history_indices()
+    weeks = [{"date": f"{2006 + k // 52}-{1 + (k % 52) // 5 % 12:02d}-{1 + k % 5 * 5:02d}", "close": 1000.0 * 8 ** (k / 1039),
+              "wma_50": 950.0 * 8 ** (k / 1039), "wma_100": 900.0 * 8 ** (k / 1039), "wma_200": 850.0 * 8 ** (k / 1039)} for k in range(1040)]
+    ind["trend"] = {**ind["trend"], "series": weeks}
+    out = _probe(tmp_path, capsys, ind)
+    twenty = out["trend"][-1]
+    assert twenty[0] == "20 years" and twenty[4] == "log"
+    ys = dict(twenty[5])
+    assert {"1,000", "2,000", "3,000"} <= set(ys)
+    assert (ys["1,000"] - ys["2,000"]) > 1.5 * (ys["2,000"] - ys["3,000"])  # log(2)/log(1.5) is 1.71; a linear axis gives 1
+    assert all(t[4] == "log" for t in out["trend"])  # every range shares the scale
+
+
+@requires_chrome
 def test_market_page_without_history_has_no_buttons(tmp_path, capsys) -> None:
     out = _probe(tmp_path, capsys, INDICES)
     assert out["trend"] == [] and out["names"] == [] and out["sectors"] == []
@@ -470,6 +520,38 @@ def test_indices_history_adds_interest_rates(monkeypatch, capsys) -> None:
     assert ir["series"][0]["points"][-2:] == [["2026-11-02", 4.0], ["2026-11-03", 4.1]] or ir["series"][0]["points"][-1] == ["2026-11-03", 4.1]
     rc, out = run_json(load_script("market-analysis/scripts/indices.py"), [], capsys)
     assert "interest_rates" not in out
+
+
+def test_indices_history_ends_the_10_year_line_at_todays_quote(monkeypatch, capsys) -> None:
+    """FRED posts DGS10 a day late; the ^TNX quote is the same yield today, so it ends that line."""
+    from second_opinion import fred
+
+    monkeypatch.setattr(fred, "observations", _fred_obs([("2026-12-14", 4.86), ("2026-12-15", 4.84)]))
+    tnx = {"symbol": "^TNX", "name": "10-year Treasury", "last": 4.895, "history": [["2026-12-15", 4.839], ["2026-12-16", 4.895]]}
+    monkeypatch.setattr(market, "index_snapshot", lambda **kw: {"as_of": "x", "indices": [], "rates": [tnx]})
+    rc, out = run_json(load_script("market-analysis/scripts/indices.py"), ["--history"], capsys)
+    by = {r["series"]: r for r in out["interest_rates"]["series"]}
+    assert rc == 0 and by["DGS10"]["points"][-2:] == [["2026-12-15", 4.84], ["2026-12-16", 4.895]]
+    assert by["DGS10"]["intraday"] == {"date": "2026-12-16", "source": "^TNX"}
+    # no Yahoo quote for the 2-year, fed funds or mortgage: those keep FRED's last day
+    assert by["DGS2"]["points"][-1] == ["2026-12-15", 4.84] and "intraday" not in by["DGS2"]
+
+    # once FRED has the day, its value stands
+    tnx["history"] = [["2026-12-15", 4.839]]
+    rc, out = run_json(load_script("market-analysis/scripts/indices.py"), ["--history"], capsys)
+    by = {r["series"]: r for r in out["interest_rates"]["series"]}
+    assert by["DGS10"]["points"][-1] == ["2026-12-15", 4.84] and "intraday" not in by["DGS10"]
+
+
+@requires_chrome
+def test_market_page_rates_chart_names_its_quote_and_lagging_lines(tmp_path, capsys) -> None:
+    ind = _rates_indices()
+    ten = ind["interest_rates"]["series"][1]
+    ten["points"].append(["2026-11-16", 4.8])
+    ten["intraday"] = {"date": "2026-11-16", "source": "^TNX"}
+    text = _rates_probe(tmp_path, capsys, ind)["text"]
+    assert "10-yr Treasury on Nov 16, 2026 is the delayed ^TNX quote; FRED posts it a day late." in text
+    assert "Fed funds ends Nov 15, 2026." in text
 
 
 def _rates_indices() -> dict:
@@ -537,6 +619,42 @@ def test_market_page_rates_chart_follows_its_range(tmp_path, capsys) -> None:
 @requires_chrome
 def test_market_page_without_rates_hides_the_card(tmp_path, capsys) -> None:
     assert _rates_probe(tmp_path, capsys, INDICES)["hidden"] is True
+
+
+_POS_PROBE = """<script>window.addEventListener('load', () => setTimeout(() => {
+  const g = id => document.getElementById(id);
+  const heat = [...g('crowd').querySelectorAll('td[data-r]')].map(td => [td.textContent, td.style.background]);
+  const head = [...g('positioning').querySelectorAll('thead th')].map(th => th.textContent.trim());
+  const body = [...g('positioning').querySelectorAll('tbody tr')].map(tr => [...tr.cells].map(td => [td.textContent.trim(), td.className.trim()]));
+  const s = document.createElement('script'); s.type = 'application/json'; s.id = 'probe'; s.textContent = JSON.stringify({heat, head, body, sub: g('crowd-sub').textContent, note: g('pos-note').textContent}); document.body.appendChild(s);
+}, 200));</script>"""
+
+
+@requires_chrome
+def test_market_positioning_colours_only_crowded_readings(tmp_path, capsys) -> None:
+    """Red/green once meant both sign and crowdedness; now only a crowded reading carries colour."""
+    import re
+    import subprocess
+
+    from page_dom import CHROME
+
+    (tmp_path / "indices.json").write_text(json.dumps(INDICES))
+    (tmp_path / "flows.json").write_text(json.dumps(FLOWS))
+    rc, _ = run_json(load_script("market-analysis/scripts/render.py"), ["--indices", str(tmp_path / "indices.json"), "--in", str(tmp_path / "flows.json"), "--out", str(tmp_path / "p.html")], capsys)
+    assert rc == 0
+    (tmp_path / "probe.html").write_text("<!doctype html><meta charset=utf8>" + (tmp_path / "p.html").read_text() + _POS_PROBE)
+    dom = subprocess.run([CHROME, "--headless=new", "--disable-gpu", "--no-sandbox", "--virtual-time-budget=4000", "--dump-dom", (tmp_path / "probe.html").as_uri()], capture_output=True, text=True, timeout=90).stdout
+    out = json.loads(re.search(r'<script type="application/json" id="probe">(.*?)</script>', dom, re.S).group(1))
+    # heatmap: crowded cells name their side and are tinted; the rest share one plain background
+    crowded = [c for c in out["heat"] if c[0].endswith((" long", " short"))]
+    plain = {c[1] for c in out["heat"] if c not in crowded and c[0] != "—"}  # a cell with no data keeps the empty shade
+    assert sorted(c[0] for c in crowded) == ["10 short", "6 short"] and len(plain) == 1
+    assert all(c[1] not in plain for c in crowded) and "most net-short" in out["sub"] and "red" not in out["sub"]
+    # table: a percentile column per class; no cell is coloured by sign
+    assert out["head"][3:] == ["AM net", "AM pctl", "AM week", "LEV net", "LEV pctl", "LEV week", "Small net", "Small pctl", "Small week"]
+    assert not any(cls in ("pos", "neg") for row in out["body"] for _, cls in row)
+    cells = [t for row in out["body"] for t, _ in row]
+    assert "6 crowded short" in cells and "24" in cells and "red" not in out["note"]
 
 
 MARKET_CHARTS = ["index_moves", "sector_moves", "crowding", "trend_gaps", "yield_moves"]
@@ -678,3 +796,57 @@ def test_multi_year_chart_labels_each_year(tmp_path, capsys) -> None:
     dom = subprocess.run([CHROME, "--headless=new", "--disable-gpu", "--no-sandbox", "--window-size=900,1400", "--virtual-time-budget=4000", "--dump-dom", (tmp_path / "probe.html").as_uri()], capture_output=True, text=True, timeout=90).stdout
     axis = json.loads(re.search(r'<script type="application/json" id="probe">(.*?)</script>', dom, re.S).group(1))["axis"]
     assert axis == ["2022", "2023", "2024", "2025", "2026"]  # one label per year, each on its January 1
+
+
+def _plain_text(tmp_path, capsys, flows: dict) -> dict:
+    import re
+    import subprocess
+
+    from page_dom import CHROME
+
+    (tmp_path / "indices.json").write_text((PLUGIN_ROOT / "docs/samples/market-indices.json").read_text())
+    (tmp_path / "flows.json").write_text(json.dumps(flows))
+    rc, _ = run_json(load_script("market-analysis/scripts/render.py"), ["--indices", str(tmp_path / "indices.json"), "--in", str(tmp_path / "flows.json"), "--out", str(tmp_path / "p.html")], capsys)
+    assert rc == 0
+    # today's reading folds on the card; what any reading means sits in the card's ⓘ
+    probe = ("<script>window.addEventListener('load', () => setTimeout(() => { const card = document.getElementById('pos-card'), fold = document.getElementById('pos-plain');"
+             "const r = {fold: fold.hidden ? null : fold.textContent, open: fold.open}; card.querySelector(':scope > h2 .card-help').click(); r.help = document.querySelector('.modal').textContent;"
+             "const s = document.createElement('script'); s.type = 'application/json'; s.id = 'probe'; s.textContent = JSON.stringify(r); document.body.appendChild(s); }, 200));</script>")
+    (tmp_path / "probe.html").write_text("<!doctype html><meta charset=utf8>" + (tmp_path / "p.html").read_text() + probe)
+    dom = subprocess.run([CHROME, "--headless=new", "--disable-gpu", "--no-sandbox", "--virtual-time-budget=4000", "--dump-dom", (tmp_path / "probe.html").as_uri()], capture_output=True, text=True, timeout=90).stdout
+    return json.loads(re.search(r'<script type="application/json" id="probe">(.*?)</script>', dom, re.S).group(1))
+
+
+@requires_chrome
+def test_positioning_reads_each_class_against_its_own_year_in_plain_words(tmp_path, capsys) -> None:
+    """A low percentile on a net-long class is 'the least net long of the year', never 'short'. Today's reading folds
+    on the card; the terms and the research sit in the card's ⓘ."""
+    import copy
+
+    flows = json.loads((PLUGIN_ROOT / "docs/samples/market-flows.json").read_text())   # S&P 500: AM 2, LEV 100, small 47
+    out = _plain_text(tmp_path, capsys, flows)
+    text = out["fold"]
+    assert text.startswith("In plain terms") and out["open"] is False
+    assert "Big institutions (pension funds, insurers, mutual funds) are the least net long they have been in a year, though still net long." in text
+    assert "Hedge funds are the least net short they have been in a year, though still net short." in text
+    assert "sit mid-range for their year (47 of 100), net long." in text
+    assert "the slow institutional money sits at the least bullish end of its year while hedge funds sit at the most bullish end of theirs" in text
+    assert "CFTC report of 2026-09-08" in text and "Research" not in text and "Net long means" not in text
+    assert "Net long means a group's futures gain when the S&P 500 rises" in out["help"]
+    assert "prices more often kept moving their way than turned against them" in out["help"] and "does not show" not in out["help"] and "No published study we found tests" in out["help"]
+
+    flipped = copy.deepcopy(flows)
+    sp = next(c for c in flipped["positioning"]["contracts"] if c["code"] == "13874A")
+    sp["classes"]["asset_managers"]["percentile"] = 95.0
+    sp["classes"]["leveraged_funds"]["percentile"] = 4.0
+    sp["classes"]["small_traders"]["percentile"] = 50.0
+    text = _plain_text(tmp_path, capsys, flipped)["fold"]
+    assert "Big institutions (pension funds, insurers, mutual funds) are the most net long they have been in a year." in text
+    assert "Hedge funds are the most net short they have been in a year." in text
+    assert "sits at the most bullish end of its year while hedge funds sit at the least bullish end of theirs" in text
+
+    calm = copy.deepcopy(flows)
+    sp = next(c for c in calm["positioning"]["contracts"] if c["code"] == "13874A")
+    for k in ("asset_managers", "leveraged_funds", "small_traders"):
+        sp["classes"][k]["percentile"] = 50.0
+    assert "Put together" not in _plain_text(tmp_path, capsys, calm)["fold"]
