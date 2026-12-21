@@ -55,7 +55,7 @@ Installing from a git checkout, scripted installs, and where settings live are c
 - **Your actual holdings.** Account answers start from live positions and balances across every brokerage you connect.
 - **Numbers from code.** Bundled Python scripts fetch the data and do the math (IRR, VaR, DCF, wash-sale matching, Monte Carlo). Claude runs them and explains the result. The model's own judgment comes in when it reads a statement PDF or receipt, builds scenarios in [deep research](#deep-research), or answers something the scripts do not cover.
 - **Analysis, not advice.** The decision is yours. A model can still stray from its instructions, so treat what it says as analysis to check.
-- **Local files.** Your keys and records stay in files on your machine. This project runs no server and has no account of its own. See [what leaves your machine](#what-leaves-your-machine).
+- **Local files.** Your keys and records stay in files on your machine. This project has no hosted service and no account of its own; the only server is the page app on your own Mac, reachable at 127.0.0.1 alone. See [what leaves your machine](#what-leaves-your-machine).
 
 ## Skills
 
@@ -91,7 +91,14 @@ Installing from a git checkout, scripted installs, and where settings live are c
 
 ## Interactive Pages
 
-Skills that produce a report publish an interactive page as a private Artifact on your claude.ai account, with sortable tables, charts, and light and dark themes. When the session has no Artifact tool (a model from another provider, for example), the same page is saved as an HTML file in the data directory and opened in your browser. You can ask for the answer in chat instead.
+Skills that produce a report open an interactive page in your browser, with sortable tables, charts, and light and dark themes. By default the page is served by a small app on your Mac (127.0.0.1 only), which adds two things:
+
+- **Chat on the page.** A bar at the bottom lets you ask Claude about the page you are looking at, using your own Claude Code login.
+- **Live prices.** On price-led pages (the portfolio brief, market flows, valuation, picks, trading, options and the rebalancing plan) prices update every 15 seconds during the US session (9:30 to 4:00 Eastern), with real-time E*Trade quotes when connected and delayed Yahoo quotes otherwise. Figures worked out when the page was built, such as the written analysis, model values and planned trades, stay as built and their cards say so.
+
+Card edges show what each card is: green for live figures, grey for fixed ones, blue for Claude's written analysis, and amber for headlines. Outside the session, prices stay at the last close, and the app stops after 30 minutes with no open tab.
+
+Set `pages.mode` to `static` ("change a setting") to publish each page as a private Artifact on your claude.ai account instead, which you can open on any device or share. A run also falls back to the Artifact when the local app fails to start. Deep results whose link is saved (picks, reviews, property cases, tax plans, trade decisions) are always published there too, so the link lasts. When the session has no Artifact tool (a model from another provider, for example), the page is saved as an HTML file and opened in your browser. You can ask for the answer in chat instead.
 
 <b>Sample Portfolio Brief</b>
 ![Portfolio brief for a sample household](docs/images/portfolio-brief.png)
@@ -107,7 +114,7 @@ Skills that produce a report publish an interactive page as a private Artifact o
 
 ![Risk and stress test for a sample household](docs/images/risk-analysis.png)
 
-**Valuation**: margin of safety by method, DCF with a growth sensitivity grid
+**Valuation**: margin of safety by method, DCF with a growth sensitivity grid; the price and its gap to each estimate tick live
 
 ![Valuation page for COST with invented financials](docs/images/valuation.png)
 
@@ -115,7 +122,7 @@ Skills that produce a report publish an interactive page as a private Artifact o
 
 ![Retirement projection for a sample household](docs/images/retirement.png)
 
-**Rebalancing plan**: drift against bands, contribution routing, tax-aware trade list
+**Rebalancing plan**: drift against bands, contribution routing, tax-aware trade list; holding values, weights and drift tick live, planned trades stay as built
 
 ![Rebalancing plan for a sample household](docs/images/rebalancing.png)
 
@@ -169,7 +176,7 @@ Keys sit in a `.env` you own and records are JSON files on your disk. These thin
 - **Data requests** to SnapTrade or E*Trade for your accounts, and to Yahoo Finance, SEC EDGAR, and FRED for market data.
 - **Web searches** during deep research, run through Claude Code's own tools. Holding values, income, account names, and your name stay out of them.
 - **The conversation with the model**, including the script results Claude reads. That is Anthropic's model by default, or an [open model through Ollama](docs/ollama.md), which can keep it local.
-- **Report pages**, published as private Artifacts on your claude.ai account. Ask for the answer in chat if you do not want a page published. A page saved locally because the session has no Artifact tool stays on your disk.
+- **Report pages.** By default they are served from your own Mac and stay there; live pages poll quotes from E*Trade or Yahoo for the symbols on the page. A question asked in a page's chat bar goes to the model through your own Claude Code, like any other message. With `pages.mode` set to `static`, and for deep results whose link is saved, pages are published as private Artifacts on your claude.ai account. Ask for the answer in chat if you do not want a page at all.
 
 ## Safety and disclaimer
 

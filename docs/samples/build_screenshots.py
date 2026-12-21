@@ -9,7 +9,7 @@ Each page is wrapped in a light-theme document, captured with headless Google Ch
 wide and 2x scale, trimmed of trailing background, cut at the page's ``crop`` height (CSS px) when
 one is set (moved up to the nearest blank gap so no card is sliced), and saved as an optimized 256-colour PNG.
 
-The brief and market pages are shot as live pages, as the live server serves them during US market hours:
+The brief, market, valuation and rebalancing pages are shot as live pages, as the live server serves them during US market hours:
 wrapped in the live layer with no server behind it and fed one session event whose prices are the samples' own,
 so the figures match the fixtures and the status bar, edges, chips and card order show. Times show in
 ``TZ`` (America/Los_Angeles) and motion is reduced, so the shot does not catch a pulse or a flash mid-way.
@@ -39,7 +39,11 @@ EVENT_AFTER_S = 5 * 60  # the sample session event lands five minutes after the 
 LIVE: dict[str, tuple[str, str]] = {
     "portfolio-brief": ("brief", "portfolio-brief.json"),
     "market-flows": ("market", "market-indices.json"),
+    # generic live pages (kind "page"): their symbols tick at the sample's own prices
+    "valuation": ("page", "valuation.json"),
+    "rebalancing": ("page", "rebalancing.json"),
 }
+SAMPLE_BUILT = "portfolio-brief.json"  # a fixture with no as_of takes the brief sample's build time
 
 WIDTH = 1280  # CSS px; the page body caps itself at 1120 and centers
 SCALE = 2
@@ -114,6 +118,10 @@ def session_event(kind: str, data: dict, at: str) -> dict:
     """One session event at the samples' own prices: nothing moves, but the page goes live. ``derived`` is empty,
     so every figure stays as rendered; the quotes are what the status bar, chips and edges key on."""
     quotes: dict[str, dict] = {}
+    if kind == "page":
+        for sym, price in page_prices(data).items():
+            quotes[sym] = _quote(price, None, at)
+        return {"t": at, "phase": "session", "frozen": False, "source": "delayed", "quotes": quotes, "derived": {"quotes": quotes}}
     if kind == "brief":
         for p in data.get("positions") or []:
             if p.get("symbol") and p.get("price"):
@@ -126,6 +134,17 @@ def session_event(kind: str, data: dict, at: str) -> dict:
     return {"t": at, "phase": "session", "frozen": False, "source": "delayed", "quotes": quotes, "derived": {}}
 
 
+def page_prices(data: dict) -> dict[str, float]:
+    """A generic page's symbols at their build prices: one priced symbol (valuation), else the plan's holdings."""
+    if data.get("symbol") and data.get("price"):
+        return {str(data["symbol"]).upper(): float(data["price"])}
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("plan_render", PLUGIN_ROOT / "skills/portfolio-plan/scripts/render.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)  # type: ignore[union-attr]
+    return {sym: h["price"] for sym, h in mod.live_holdings(data).items()}
+
+
 def wrap_live(fragment: Path, page: Path, kind: str, fixture: str) -> None:
     """The live server's document for this page, pinned to light, with the sample session event applied on load."""
     from datetime import datetime, timedelta
@@ -134,10 +153,11 @@ def wrap_live(fragment: Path, page: Path, kind: str, fixture: str) -> None:
     from second_opinion import page as page_mod
 
     data = json.loads((HERE / fixture).read_text(encoding="utf-8"))
-    built = data["as_of"]
+    built = data.get("as_of") or json.loads((HERE / SAMPLE_BUILT).read_text(encoding="utf-8"))["as_of"]
     at = (datetime.fromisoformat(built) + timedelta(seconds=EVENT_AFTER_S)).isoformat(timespec="seconds")
+    extra = {"arrange": False, "rerun": "the skill that built it"} if kind == "page" else {}
     doc = page_mod.live_document(fragment.read_text(encoding="utf-8"), stream_url="", built_at=built,
-                                 holdings_as_of=built if kind == "brief" else None)
+                                 holdings_as_of=built if kind == "brief" else None, **extra)
     doc = doc.replace('<html lang="en" data-live>', '<html lang="en" data-live data-theme="light">', 1)
     feed = json.dumps(session_event(kind, data, at)).replace("<", "\\u003c")
     i = doc.rindex("</body>")
