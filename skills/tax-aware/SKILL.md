@@ -96,7 +96,7 @@ A call with no question (the skill invoked on its own) runs **The user asks abou
 
 3. If it exits 2 because the ledger is empty, hand off to statement-import. Come back when the ledger holds BUY and SELL rows for the tax year.
 4. Run `render.py --in DIR/tax-aware.json --out DIR/tax-aware.html`.
-5. Publish the HTML with the Artifact tool: icon `tax`, description "Tax view for YEAR as of DATE at the stated rates". On later runs republish the same file path so the link stays stable.
+5. Show the page by the "Show the page" rule as `taxes`; on `static`, publish the HTML with the Artifact tool: icon `tax`, description "Tax view for YEAR as of DATE at the stated rates". On later runs republish the same file path so the link stays stable.
 6. Reply with the published-page format below.
 7. If the Artifact tool is not available in the session, follow the "No Artifact tool" rule: save the page with `local_page.py` and reply with the page format. The markdown fallback is the last resort.
 8. If the user is married filing separately, say the script applied 3,000 and that the deduction and carryforward figures would differ under the 1,500 cap.
@@ -117,8 +117,8 @@ Run this only when the person asks for a deep review by name. When they ask to c
 7. Dispatch the Red team with the output. Apply its changes where its sources hold up, and keep each rejected change in `notes` with the reason.
 8. Run `tax_plans.py` again. Write `page.json`: `as_of`, `headline`, `summary`, `plans`, `missing_roles`, `notes`.
    - The headline names what decides the comparison, in 25 words or fewer. It names no plan as the one to take. The summary says what each plan trades off and what could change the order.
-9. Run `render_plans.py`. Publish the page with the Artifact tool: icon `tax`, description "Tax plan comparison as of DATE". If the Artifact tool is not available in the session, follow the "No Artifact tool" rule: save the page with `local_page.py` and reply with the page format. The markdown fallback is the last resort.
-10. Run `plan_store.py save --in DIR/deep-tax/page.json --source <page link>`.
+9. Run `render_plans.py`. Show the page by the "Show the page" rule as `tax-plans`; on `static`, publish it with the Artifact tool: icon `tax`, description "Tax plan comparison as of DATE". If the Artifact tool is not available in the session, follow the "No Artifact tool" rule: save the page with `local_page.py` and reply with the page format. The markdown fallback is the last resort.
+10. Run `plan_store.py save --in DIR/deep-tax/page.json --source <page link>`. The saved link is the https artifact link: when the page was shown live, publish it with the Artifact tool as well, since a live link ends when the app stops.
 
 **The user asks to re-check a tax plan comparison**
 
@@ -194,6 +194,7 @@ Money to 2 decimal places with thousands separators. Rates and percentages to 1 
 - A deep review never names a plan to take. "Highest" holds on the stated assumptions only.
 - The "Not modelled" section is mandatory: the page carries it, and the markdown fallback renders it.
 - Whether to sell, harvest, or wait is the user's decision with their tax professional.
+- **Show the page.** Run `${CLAUDE_PLUGIN_ROOT}/skills/get-started/scripts/live_server.py show --page NAME=PAGE.html --input NAME=RESULT.json` with the skill's Python, plus `--live NAME=SYMS` when the step names symbols. RESULT.json is the file the render step read. On `url`, give `url.NAME` as the page link; skip the Artifact tool. On `static`, publish as the step says and say why.
 - **No Artifact tool.** When the session has no Artifact tool, still render the page and skip only the publish step. Then run `"${SNAPTRADE_PY:-python3}" "${CLAUDE_PLUGIN_ROOT}/skills/get-started/scripts/local_page.py" --in PAGE.html` on the rendered file. It saves a standalone copy and opens it in the browser.
 - After `local_page.py`, reply with the page format and give its `path` where the artifact link goes. Write the markdown fallback only when no page was rendered or `local_page.py` exits non-zero.
 - Never provide buy, sell, or hold recommendations. If a user asks whether they should buy, sell, or hold a security, state clearly that you cannot make investment recommendations, then present relevant analysis they can use to make their own decision.

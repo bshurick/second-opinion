@@ -11,11 +11,18 @@ hover), the contribution or withdrawal routing when the plan moves cash, the pos
 tax-aware routing versus pro-rata, suggested bands when present, the flags, and the "a plan, not
 orders" note. With ``picks_groups`` (growth picks held) the allocation card adds the PICKS line as two
 groups, value picks and growth picks (each labelled "growth pick, left to run"), each with its total,
-and says when the PICKS target shown is adjusted for growth picks; growth picks leave the frozen line. Prints ``{"out": path, "title": ..., "trades": n, "breaches": n, "flags": n}``.
+and says when the PICKS target shown is adjusted for growth picks; growth picks leave the frozen line. Prints ``{"out": path, "title": ..., "trades": n, "breaches": n, "flags": n, "live": "SYM,SYM"}``;
+``live`` names the held securities whose value can follow a live price ("" when none).
+
+On the plugin's live app the tiles, drift bars and allocation table redraw on every tick: a holding's value is
+its units times the live price, and its key's weight and drift follow from that over the plan's total. Units come
+from the plan's ``positions`` when it carries them, else from a one-member key's value over its trade price. Cash,
+money-market funds, the trades and the after-trades split stay as planned at the build prices.
 Exit 2 on a missing or malformed input, or a ``plan.py`` result with no global plan.
 
 The page is a fragment (no html/head/body tags): the Artifact host wraps it. Every number shown comes
-from the plan JSON; the page formats, sorts and filters, it never recomputes a trade or a weight.
+from the plan JSON; the page formats, sorts and filters, it never recomputes a trade (on the live app it
+recomputes values, weights and drift from live prices only).
 """
 
 from __future__ import annotations
@@ -28,7 +35,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "lib"))
 
-from second_opinion import output, page  # noqa: E402
+from second_opinion import output, page, proxies  # noqa: E402
 from second_opinion.errors import InvalidInput  # noqa: E402
 
 TITLE = "Rebalancing Plan"
@@ -48,18 +55,18 @@ BODY = """
 <div id="explain"></div>
 <div class="tiles" id="tiles"></div>
 <div class="grid2">
-  <div class="card"><h2 id="drift-h">Drift vs target</h2><p class="sub" id="drift-sub"></p><div id="drift"></div><p class="note" id="frozen"></p></div>
-  <div class="card" id="cash-card" hidden><h2 id="cash-title">Cash routing</h2><p class="sub" id="cash-line"></p><div id="cash-bars"></div></div>
-  <div class="card" id="post-card"><h2>After trades</h2><p class="sub">How the portfolio would be split once every trade in the list is done.</p><div class="twrap" id="post"></div></div>
+  <div class="card" data-live-card><h2 id="drift-h">Drift vs target</h2><p class="sub" id="drift-sub"></p><div id="drift"></div><p class="note" id="frozen"></p></div>
+  <div class="card" id="cash-card" data-static="Planned" hidden><h2 id="cash-title">Cash routing</h2><p class="sub" id="cash-line"></p><div id="cash-bars"></div></div>
+  <div class="card" id="post-card" data-static="Planned"><h2>After trades</h2><p class="sub">How the portfolio would be split once every trade in the list is done, planned at the build prices.</p><div class="twrap" id="post"></div></div>
 </div>
-<section class="card"><h2 id="alloc-h">Allocation</h2><p class="sub" id="alloc-sub">Each key is a group of holdings (an asset class, or one symbol) with its own target weight. Drift is how far the group sits from that target today.</p><div class="twrap" id="allocation"></div><p class="note" id="picks-groups" hidden></p></section>
-<section class="card" id="trades-card"><h2>Trades</h2><p class="sub" id="trades-sub">Sells first, largest first. Hover a sell for the tax lots it would take.</p>
+<section class="card" data-live-card><h2 id="alloc-h">Allocation</h2><p class="sub" id="alloc-sub">Each key is a group of holdings (an asset class, or one symbol) with its own target weight. Drift is how far the group sits from that target today.</p><div class="twrap" id="allocation"></div><p class="note" id="picks-groups" hidden></p></section>
+<section class="card" id="trades-card" data-static="Planned"><h2>Trades</h2><p class="sub" id="trades-sub">Sells first, largest first, planned at the build prices. Hover a sell for the tax lots it would take.</p>
   <div class="controls"><input id="q" type="search" placeholder="Search symbol, account or reason" aria-label="Search trades"><span class="muted" id="count"></span></div>
   <div class="twrap" id="trades"></div>
   <p class="sub" id="totals" style="margin-top:10px"></p>
   <p class="note" id="routing"></p>
 </section>
-<section class="card" id="bands-card" hidden><h2 id="bands-h">Suggested bands</h2><p class="sub" id="bands-sub">Band widths proposed from each group's past year of volatility: bumpier groups get wider bands so they are not traded on every wobble. The user chooses the bands; this is not advice.</p><div class="twrap" id="bands"></div></section>
+<section class="card" id="bands-card" data-static hidden><h2 id="bands-h">Suggested bands</h2><p class="sub" id="bands-sub">Band widths proposed from each group's past year of volatility: bumpier groups get wider bands so they are not traded on every wobble. The user chooses the bands; this is not advice.</p><div class="twrap" id="bands"></div></section>
 <section data-help="none"><h2>Flags</h2>""" + page.FLAGS_INTRO + """<ul class="flags" id="flags"></ul></section>
 <p class="note"><b>This is a plan, not orders.</b> To place any of these orders, say which one; each goes through the preview-and-confirm protocol one at a time. Before any sell in a taxable account, the tax-aware skill gives exact lots and wash-sale checks. Tax estimates take the highest-cost lots first at the stated rates; a sale in a tax-advantaged account contributes gain but no tax, and the taxable / tax-advantaged split is a guess from each account's type. General information at the stated assumptions, not financial, tax, or legal advice.</p>
 <noscript><p class="note">JavaScript is off: the charts and tables are not drawn. The headline figures are in the line under the title; the full plan is embedded in the page as JSON.</p></noscript>
@@ -83,8 +90,28 @@ SCRIPT = r"""
   const setHtml = (id, html) => { const n = g(id); n.innerHTML = html; F.armTerms(n); };
   const whole = (D.trades || []).length > 0 && (D.trades || []).every(t => F.isNum(t.units) && t.units === Math.round(t.units));
   const units = v => F.isNum(v) ? F.num(v, whole ? 0 : 4) : '—';
-  const A = D.allocation || [], T = D.trades || [];
-  const breaches = A.filter(a => a.breach);
+  const A0 = D.allocation || [], T = D.trades || [];
+  let A = A0, breaches = A0.filter(a => a.breach), totalNow = D.total_value;
+  // on the live app a holding's value is its units × the live price (FA.livePrice; the build price on a static page).
+  // Only values, weights and drift move; cash, the trades and the after-trades split stay as planned.
+  const LH = D.live_holdings || {};
+  const liveKeys = new Set(Object.values(LH).map(h => h.key).filter(Boolean));
+  const ticks = A0.length > 0 && liveKeys.size > 0;
+  const liveId = a => (a.members || []).length === 1 ? a.members[0] : `plan:${a.key}`;
+  const cell = (a, field, text) => ticks ? `<span data-live="${F.esc(liveId(a))}" data-field="${field}">${text}</span>` : text;
+  const relive = () => {
+    const dKey = {}, frozenNow = {}; let dTotal = 0, moved = false;
+    for (const [s, h] of Object.entries(LH)) { const now = F.livePrice(s, h.price), d = h.units * (now - h.price);
+      if (now !== h.price) moved = true;
+      if (h.key) { dKey[h.key] = (dKey[h.key] || 0) + d; dTotal += d; } else frozenNow[s] = d; }
+    if (!moved) { A = A0; totalNow = D.total_value; breaches = A0.filter(a => a.breach); return {}; }   // as built, to the digit
+    totalNow = D.total_value + dTotal;
+    A = A0.map(a => { const value = a.value + (dKey[a.key] || 0), weight = totalNow > 0 ? value / totalNow : 0, drift = weight - a.target;
+      const rel = a.target > 0 ? drift / a.target : null;
+      return {...a, value, weight, drift, relative_drift: rel, target_value: a.target * totalNow, delta_value: a.target * totalNow - value,
+        breach: Math.abs(drift) >= (B.absolute ?? Infinity) || (rel != null && Math.abs(rel) >= (B.relative ?? Infinity))}; });
+    breaches = A.filter(a => a.breach);
+    return frozenNow; };
   // what am I looking at?
   FA.explain(g('explain'), `<p>This page compares how the portfolio is split today with the ${FA.term('target weight', 'target split')} you set, and lists the trades that would bring it back. Holdings and values come from the connected accounts at today's prices; targets and ${FA.term('rebalancing band', 'bands')} come from your settings.</p><p>Read the ${FA.term('drift')} bars first: each bar is how far a group sits from its target, and a red bar has crossed its band. The trades table is what it would take to close the gaps, sells first.</p><p>This is a plan, not orders; nothing is traded from this page. The caveat that matters most: the tax figures are estimates from the ${FA.term('tax lot', 'lots')} the broker or ledger reports and the stated rates, not a tax calculation.</p>`);
   // one colour per allocation key, by allocation order; a symbol borrows its key's colour
@@ -93,24 +120,44 @@ SCRIPT = r"""
   const colorOf = sym => keyColor[symKey[sym]] || keyColor[sym] || 'var(--muted)';
   // tiles
   const priced = T.some(t => F.isNum(t.est_tax));
-  const tiles = [
-    ['Total value', F.money(D.total_value), `${F.esc(D.mode || '—')} mode` + (F.isNum(D.frozen_value) && D.frozen_value > 0 ? ` · frozen (left untouched) ${F.money(D.frozen_value, 0)}` : '')],
-    [FA.term('drift', 'Max drift'), `<span class="${breaches.length ? 'neg' : ''}">${pct1(D.max_drift)}</span>`, `${breaches.length} of ${A.length} groups outside the ${pct1(B.absolute)} / ${F.pct(B.relative, 0)} ${FA.term('rebalancing band', 'bands')}`],
+  const fixedTiles = [
     ['Trades', String(T.length), `buys ${F.money(D.buys_total, 0)} · sells ${F.money(D.sells_total, 0)}`],
     [FA.term('turnover', 'Turnover'), pct1(D.turnover), 'half of buys plus sells, as a share of total value'],
     ['Est. tax', priced || F.isNum(D.est_tax) ? F.money(D.est_tax) : '—', `est. ${FA.term('realized gain')} ${F.moneyS(D.est_realized_gain)}`],
     ['Cash after', F.money(D.cash_after), (F.isNum(D.contribution) && D.contribution > 0 ? `contribution ${F.money(D.contribution, 0)}` : F.isNum(D.withdrawal) && D.withdrawal > 0 ? `withdrawal ${F.money(D.withdrawal, 0)}` : 'no new cash')],
   ];
-  setHtml('tiles', tiles.map(([k, v, d]) => `<div class="tile"><div class="k">${k}</div><div class="v">${v}</div><div class="d">${d}</div></div>`).join(''));
   // headings and subtitles: the static text stays for readers without JS; with JS the jargon gets its term markup
   setHtml('drift-h', `${FA.term('drift', 'Drift')} vs target`);
   setHtml('alloc-h', FA.term('allocation', 'Allocation'));
   setHtml('alloc-sub', `Each key is a group of holdings (an asset class, or one symbol) with its own ${FA.term('target weight')}. ${FA.term('drift', 'Drift')} is how far the group sits from that target today.`);
-  setHtml('trades-sub', `Sells first, largest first. Hover a sell for the ${FA.term('tax lot', 'tax lots')} it would take.`);
+  setHtml('trades-sub', `Sells first, largest first, planned at the build prices. Hover a sell for the ${FA.term('tax lot', 'tax lots')} it would take.`);
   setHtml('bands-h', `Suggested ${FA.term('rebalancing band', 'bands')}`);
   setHtml('bands-sub', `Band widths proposed from each group's past year of ${FA.term('volatility')}: bumpier groups get wider bands so they are not traded on every wobble. The user chooses the bands; this is not advice.`);
   // drift bars centred on zero, band edges marked; breaches in the loss colour
   setHtml('drift-sub', `Each bar is how far a group sits from its ${FA.term('target weight', 'target')}, in percentage points; the ticks mark the ±${pct1(B.absolute)} ${FA.term('rebalancing band', 'band')}. A group is a breach when it is ${pct1(B.absolute)} off its target, or ${F.pct(B.relative, 0)} of the target away (${FA.term('relative drift')}), whichever comes first.`);
+  // contribution / withdrawal routing
+  const contrib = F.isNum(D.contribution) && D.contribution > 0, withdraw = F.isNum(D.withdrawal) && D.withdrawal > 0;
+  if (contrib || withdraw || D.mode === 'contribution') { g('cash-card').hidden = false;
+    const side = withdraw ? 'SELL' : 'BUY'; const rows = T.filter(t => t.side === side);
+    g('cash-title').textContent = withdraw ? 'Withdrawal routing' : 'Contribution routing';
+    g('cash-line').textContent = withdraw ? `Where the withdrawal comes from: ${F.money(D.withdrawal)} raised from sells of ${F.money(D.sells_total)} · cash after ${F.money(D.cash_after)}` : `Where the new cash goes: contribution ${F.money(D.contribution)} → buys ${F.money(D.buys_total)} · cash after ${F.money(D.cash_after)}`;
+    if (!rows.length) g('cash-bars').innerHTML = `<span class="muted">no ${side.toLowerCase()}s in the plan; the cash stays in cash</span>`;
+    else F.bars(g('cash-bars'), rows.map(t => ({label: t.symbol + (t.account ? ` · ${t.account}` : ''), share: t.value, color: colorOf(t.symbol), text: F.money(t.value, 0), tip: `<b>${F.esc(t.symbol)}</b> ${F.esc(t.side)} ${units(t.units)} @ ${F.money(t.price)}<br>${F.esc(t.reason || '')}`}))); }
+  // after trades
+  const P = D.post_trade || [];
+  setHtml('post', P.length ? '<table><thead><tr><th class="l">Key</th><th>Value</th><th>Weight</th><th>' + FA.term('target weight', 'Target') + '</th><th>' + FA.term('drift', 'Drift') + '</th></tr></thead><tbody>' + P.map(p => `<tr><td class="l"><span style="border-left:3px solid ${keyColor[p.key] || 'var(--muted)'};padding-left:6px">${F.esc(p.key)}</span></td><td>${F.money(p.value, 0)}</td><td>${pct1(p.weight)}</td><td>${pct1(p.target)}</td><td>${pctS(p.drift)}</td></tr>`).join('') + '</tbody></table>' : '<span class="muted">no trades</span>');
+  const PG = D.picks_groups, growthSet = new Set(PG && PG.growth ? PG.growth.symbols || [] : []);
+  // the price-led part: tiles, drift bars, frozen values and the allocation table, drawn again on every tick
+  const drawLive = () => {
+  const frozenNow = relive();
+  const maxDrift = A === A0 ? D.max_drift : Math.max(0, ...A.map(a => Math.abs(a.drift)));
+  const frozenNote = F.isNum(D.frozen_value) && D.frozen_value > 0 ? ` · frozen (left untouched) ${F.money(D.frozen_value, 0)}` : '';
+  const tiles = [
+    ['Total value', ticks ? `<span data-live="plan" data-field="total">${F.money(totalNow)}</span>` : F.money(totalNow), `${F.esc(D.mode || '—')} mode` + frozenNote],
+    [FA.term('drift', 'Max drift'), `<span class="${breaches.length ? 'neg' : ''}"${ticks ? ' data-live="plan" data-field="max_drift"' : ''}>${pct1(maxDrift)}</span>`, `${breaches.length} of ${A.length} groups outside the ${pct1(B.absolute)} / ${F.pct(B.relative, 0)} ${FA.term('rebalancing band', 'bands')}`],
+    ...fixedTiles,
+  ];
+  setHtml('tiles', tiles.map(([k, v, d]) => `<div class="tile"><div class="k">${k}</div><div class="v">${v}</div><div class="d">${d}</div></div>`).join(''));
   const root = g('drift'); root.innerHTML = '';
   const maxAbs = Math.max(...A.map(a => Math.abs(a.drift || 0)), B.absolute || 0, 1e-9) * 1.1;
   const X = v => 50 + 50 * v / maxAbs;
@@ -123,40 +170,31 @@ SCRIPT = r"""
     const fill = F.el('span', {class: 'fill'}); const d = a.drift || 0;
     fill.style.left = Math.min(50, X(d)) + '%'; fill.style.width = Math.abs(X(d) - 50) + '%'; fill.style.background = a.breach ? 'var(--down)' : keyColor[a.key];
     track.appendChild(fill); row.appendChild(track);
-    row.appendChild(F.el('span', {class: 'n' + (a.breach ? ' neg' : '')}, `${pctS(a.drift)}${a.breach ? ' · breach' : ''}`));
+    row.appendChild(F.el('span', {class: 'n' + (a.breach ? ' neg' : '')}, `${cell(a, 'drift', pctS(a.drift))}${a.breach ? ' · breach' : ''}`));
     F.bindTip(row, `<b>${F.esc(a.key)}</b> ${F.esc((a.members || []).join(', '))}<br>${pct1(a.weight)} now · target ${pct1(a.target)}<br>drift ${pctS(a.drift)} (${pctS(a.relative_drift)} of target)<br>${F.money(a.value, 0)} → ${F.money(a.target_value, 0)} (${F.moneyS(a.delta_value)})`);
     root.appendChild(row);
   }
   if (!A.length) root.innerHTML = '<span class="muted">no allocation</span>';
   // growth picks (picks_groups, only when one is held) are left to run: named as such, not as frozen holdings
-  const PG = D.picks_groups, growthSet = new Set(PG && PG.growth ? PG.growth.symbols || [] : []);
   const fz = (D.frozen || []).filter(f => !growthSet.has(f.symbol)), fg = (D.frozen || []).filter(f => growthSet.has(f.symbol));
-  g('frozen').textContent = [fz.length ? 'Frozen (not in any group, left untouched): ' + fz.map(f => `${f.symbol} ${F.money(f.value, 0)}`).join(' · ') : '',
-    fg.length ? 'Growth picks, left to run (not traded): ' + fg.map(f => `${f.symbol} ${F.money(f.value, 0)}`).join(' · ') : ''].filter(Boolean).join(' ');
-  // contribution / withdrawal routing
-  const contrib = F.isNum(D.contribution) && D.contribution > 0, withdraw = F.isNum(D.withdrawal) && D.withdrawal > 0;
-  if (contrib || withdraw || D.mode === 'contribution') { g('cash-card').hidden = false;
-    const side = withdraw ? 'SELL' : 'BUY'; const rows = T.filter(t => t.side === side);
-    g('cash-title').textContent = withdraw ? 'Withdrawal routing' : 'Contribution routing';
-    g('cash-line').textContent = withdraw ? `Where the withdrawal comes from: ${F.money(D.withdrawal)} raised from sells of ${F.money(D.sells_total)} · cash after ${F.money(D.cash_after)}` : `Where the new cash goes: contribution ${F.money(D.contribution)} → buys ${F.money(D.buys_total)} · cash after ${F.money(D.cash_after)}`;
-    if (!rows.length) g('cash-bars').innerHTML = `<span class="muted">no ${side.toLowerCase()}s in the plan; the cash stays in cash</span>`;
-    else F.bars(g('cash-bars'), rows.map(t => ({label: t.symbol + (t.account ? ` · ${t.account}` : ''), share: t.value, color: colorOf(t.symbol), text: F.money(t.value, 0), tip: `<b>${F.esc(t.symbol)}</b> ${F.esc(t.side)} ${units(t.units)} @ ${F.money(t.price)}<br>${F.esc(t.reason || '')}`}))); }
-  // after trades
-  const P = D.post_trade || [];
-  setHtml('post', P.length ? '<table><thead><tr><th class="l">Key</th><th>Value</th><th>Weight</th><th>' + FA.term('target weight', 'Target') + '</th><th>' + FA.term('drift', 'Drift') + '</th></tr></thead><tbody>' + P.map(p => `<tr><td class="l"><span style="border-left:3px solid ${keyColor[p.key] || 'var(--muted)'};padding-left:6px">${F.esc(p.key)}</span></td><td>${F.money(p.value, 0)}</td><td>${pct1(p.weight)}</td><td>${pct1(p.target)}</td><td>${pctS(p.drift)}</td></tr>`).join('') + '</tbody></table>' : '<span class="muted">no trades</span>');
+  const fv = f => LH[f.symbol] ? `<span data-live="${F.esc(f.symbol)}" data-field="value">${F.money(f.value + (frozenNow[f.symbol] || 0), 0)}</span>` : F.money(f.value, 0);
+  g('frozen').innerHTML = [fz.length ? 'Frozen (not in any group, left untouched): ' + fz.map(f => `${F.esc(f.symbol)} ${fv(f)}`).join(' · ') : '',
+    fg.length ? 'Growth picks, left to run (not traded): ' + fg.map(f => `${F.esc(f.symbol)} ${fv(f)}`).join(' · ') : ''].filter(Boolean).join(' ');
   // allocation table
   F.table(g('allocation'), [
     {key: 'key', label: 'Key', left: true, fmt: v => `<span style="border-left:3px solid ${keyColor[v] || 'var(--muted)'};padding-left:6px"><b>${F.esc(v)}</b></span>`},
     {key: 'members', label: 'Members', left: true, fmt: v => F.esc((v || []).join(', ')) || '<span class="muted">cash</span>'},
-    {key: 'value', label: 'Value', fmt: v => F.money(v)},
-    {key: 'weight', label: 'Weight', fmt: pct1},
+    {key: 'value', label: 'Value', fmt: (v, r) => cell(r, 'value', F.money(v))},
+    {key: 'weight', label: 'Weight', fmt: (v, r) => cell(r, 'weight', pct1(v))},
     {key: 'target', label: 'Target', fmt: pct1},
-    {key: 'drift', label: 'Drift', fmt: pctS, cls: (v, r) => r.breach ? 'neg' : ''},
-    {key: 'relative_drift', label: 'Relative', fmt: pctS},
+    {key: 'drift', label: 'Drift', fmt: (v, r) => cell(r, 'drift', pctS(v)), cls: (v, r) => r.breach ? 'neg' : ''},
+    {key: 'relative_drift', label: 'Relative', fmt: (v, r) => cell(r, 'relative', pctS(v))},
     {key: 'breach', label: 'Breach', fmt: v => v ? '<span class="neg">yes</span>' : 'no'},
-    {key: 'delta_value', label: 'To target', fmt: v => F.moneyS(v)},
-  ], A.map(a => ({...a, breach: !!a.breach})), {sortKey: 'value'});
+    {key: 'delta_value', label: 'To target', fmt: (v, r) => cell(r, 'to_target', F.moneyS(v))},
+  ], A.map(a => ({...a, breach: !!a.breach})), {sortKey: 'value', keep: true});
   termHeads(g('allocation'), {target: FA.term('target weight', 'Target'), drift: FA.term('drift', 'Drift'), relative_drift: FA.term('relative drift', 'Relative'), breach: FA.term('rebalancing band', 'Breach')});
+  };
+  PAGE.add({draw: drawLive});
   // the PICKS line as two groups, each with its total, and why its target differs from the saved one
   if (PG && PG.value && PG.growth) { const pgEl = g('picks-groups'); pgEl.hidden = false;
     const val = (PG.value.symbols || []).join(', ');
@@ -251,11 +289,49 @@ def _headline(plan: dict) -> str:
     )
 
 
+def _price(v: object) -> float | None:
+    return float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) and v > 0 else None
+
+
+def live_holdings(plan: dict) -> dict[str, dict]:
+    """The holdings whose value can follow a live price: ``{symbol: {units, price, key}}``.
+
+    ``key`` is the allocation key the holding counts toward, or None for a frozen holding (outside the
+    rebalanced total). Units and the build price come from the plan's ``positions`` when it carries them;
+    otherwise a key with one member takes units = its value / that symbol's trade price. Cash and
+    money-market funds never tick; a holding with no units or no price is left out.
+    """
+    key_of: dict[str, str] = {}
+    single: dict[str, float] = {}
+    for a in plan.get("allocation") or []:
+        if str(a.get("key")).upper() == "CASH":
+            continue
+        members = [m for m in a.get("members") or [] if isinstance(m, str)]
+        for m in members:
+            key_of[m] = a["key"]
+        if len(members) == 1 and _price(a.get("value")):
+            single[members[0]] = float(a["value"])
+    frozen = {f.get("symbol") for f in plan.get("frozen") or [] if isinstance(f, dict)}
+    out: dict[str, dict] = {}
+    for pos in plan.get("positions") or []:
+        sym = pos.get("symbol") if isinstance(pos, dict) else None
+        units, price = _price(pos.get("units")) if sym else None, _price(pos.get("price")) if sym else None
+        if not (units and price) or (sym not in key_of and sym not in frozen) or proxies.is_cash_like(sym, pos.get("name")):
+            continue
+        row = out.setdefault(sym, {"units": 0.0, "price": price, "key": key_of.get(sym)})
+        row["units"] += units
+    for sym, value in single.items():
+        price = next((_price(t.get("price")) for t in plan.get("trades") or [] if t.get("symbol") == sym and _price(t.get("price"))), None)
+        if sym not in out and price and not proxies.is_cash_like(sym):
+            out[sym] = {"units": value / price, "price": price, "key": key_of[sym]}
+    return dict(sorted(out.items()))
+
+
 def build(plan: dict) -> str:
     if not isinstance(plan, dict) or "allocation" not in plan or "trades" not in plan:
         raise InvalidInput("input must be a plan.py or rebalance.py result (a JSON object with allocation and trades)")
     body = BODY.replace("{{HEADLINE}}", html.escape(_headline(plan)))
-    return page.render(TITLE, plan, body, SCRIPT)
+    return page.render(TITLE, {**plan, "live_holdings": live_holdings(plan)}, body, SCRIPT)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -280,6 +356,7 @@ def main(argv: list[str] | None = None) -> int:
             "trades": len(plan.get("trades") or []),
             "breaches": sum(1 for a in plan.get("allocation") or [] if a.get("breach")),
             "flags": len(plan.get("flags") or []),
+            "live": ",".join(live_holdings(plan)),
         }
 
     return output.run(go, argv)

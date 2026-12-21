@@ -72,7 +72,7 @@ A call with no ticker (the skill invoked on its own) asks one question, which se
 5. If the user describes a strategy (covered call, cash-secured put, spread, straddle, strangle, condor), build the `legs` from chain mids and run action `payoff`. Pass the chain's `atm_iv` and `days` so probability of profit is included.
 6. Write the results to one file, `DIR/options.json`, with only the keys that ran. DIR is the session scratchpad.
 7. Run `render.py --in DIR/options.json --out DIR/options.html`.
-8. Publish the HTML with the Artifact tool: icon chart, description "Options: SYMBOL, expiry DATE". Republish the same file path on later runs so the link stays stable.
+8. Show the page by the "Show the page" rule as `options-SYMBOL`, live `SYMBOL`; on `static`, publish the HTML with the Artifact tool: icon chart, description "Options: SYMBOL, expiry DATE". Republish the same file path on later runs so the link stays stable.
 9. Reply with the published-page format below.
 10. If the Artifact tool is not available in the session, follow the "No Artifact tool" rule: save the page with `local_page.py` and reply with the page format. The markdown fallback is the last resort.
 
@@ -125,6 +125,7 @@ One line: expected move ±`expected_move_1sd` (`expected_move_pct`) by expiry ·
 - Deliver one of the published page, the saved page or the markdown fallback, never two.
 - Options orders cannot be placed through this plugin. If asked to trade, say so and stop.
 - No advice; describe what the numbers show.
+- **Show the page.** Run `${CLAUDE_PLUGIN_ROOT}/skills/get-started/scripts/live_server.py show --page NAME=PAGE.html --input NAME=RESULT.json` with the skill's Python, plus `--live NAME=SYMS` when the step names symbols. RESULT.json is the file the render step read. On `url`, give `url.NAME` as the page link; skip the Artifact tool. On `static`, publish as the step says and say why.
 - **No Artifact tool.** When the session has no Artifact tool, still render the page and skip only the publish step. Then run `"${SNAPTRADE_PY:-python3}" "${CLAUDE_PLUGIN_ROOT}/skills/get-started/scripts/local_page.py" --in PAGE.html` on the rendered file. It saves a standalone copy and opens it in the browser.
 - After `local_page.py`, reply with the page format and give its `path` where the artifact link goes. Write the markdown fallback only when no page was rendered or `local_page.py` exits non-zero.
 - Never provide buy, sell, or hold recommendations. If a user asks whether they should buy, sell, or hold a security, state clearly that you cannot make investment recommendations, then present relevant analysis they can use to make their own decision.

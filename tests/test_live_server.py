@@ -253,9 +253,26 @@ def test_weekend_off(tmp_path):
     assert set(fq.calls[0]) <= set(OFF_SESSION)
 
 
-def test_stop_at_20_and_idle():
-    clk = Clock(ny(2026, 12, 15, 20))
-    assert _app(clk).should_stop()
+def test_overnight_serves_until_idle(tmp_path):
+    """From 20:00 to 04:00 New York nothing is polled, but the app keeps serving open pages."""
+    clk, fq = Clock(ny(2026, 12, 15, 21)), FakeQuotes()
+    app = _app(clk, fq)
+    built = ny(2026, 12, 15, 20, 30)
+    app.register(_page(tmp_path, "market", "market", _indices(built), built))
+    assert app.tick() == {} and fq.calls == []
+    assert not app.should_stop()
+    q, first = app._subscribe("market")
+    assert first["phase"] == "off"
+    clk.t += timedelta(hours=2)
+    assert not app.should_stop()          # a connected tab keeps it up overnight
+    app._unsubscribe("market", q)
+    clk.t += timedelta(minutes=29)
+    assert not app.should_stop()
+    clk.t += timedelta(minutes=1)
+    assert app.should_stop()              # 30 idle minutes, as off-session by day
+
+
+def test_idle_stop():
     clk = Clock(ny(2026, 12, 15, 17))
     app = _app(clk)
     assert not app.should_stop()
@@ -269,11 +286,16 @@ def test_stop_at_20_and_idle():
     assert not app.should_stop()
 
 
-def test_run_exits_at_stop_time():
-    app = _app(Clock(ny(2026, 12, 15, 20, 1)))
+def test_run_overnight_exits_when_idle():
+    clk = Clock(ny(2026, 12, 15, 20, 1))
+    app = _app(clk)
     server = app.serve(port=0)
     t = threading.Thread(target=app.run, args=(server,))
     t.start()
+    t.join(0.5)
+    assert t.is_alive()                   # 20:00 no longer ends the app
+    clk.t += timedelta(minutes=31)
+    app._wake.set()
     t.join(5)
     assert not t.is_alive()
 
@@ -627,3 +649,93 @@ def test_card_titles_name_the_headline_card_that_has_no_h2() -> None:
     frag = ('<section class="card summary-card" id="summary-card"><div><p class="summary-head">S&amp;P rose</p></div></section>'
             '<section class="card" id="pos-card"><h2>Positioning</h2></section>')
     assert card_titles(frag) == {"summary-card": "Headline analysis", "pos-card": "Positioning"}
+
+
+# generic pages: any rendered page, chat always, raw quotes for the symbols it names ------------------
+def _generic(tmp_path, name, symbols=(), built_at=None, with_input=True):
+    frag = tmp_path / f"{name}.html"
+    frag.write_text(f"<main><section class='card' id='val-card'><h2>Fair value</h2></section>{name}</main>")
+    inp = None
+    if with_input:
+        inp = tmp_path / f"{name}.json"
+        inp.write_text(json.dumps({"symbol": "AAPL"}))
+    return Page(name, frag, "page", inp, built_at or ny(2026, 12, 15, 9), symbols=list(symbols))
+
+
+def test_generic_page_ticks_its_symbols(tmp_path):
+    app = _app(Clock(ny(2026, 12, 15, 10)))
+    app.register(_generic(tmp_path, "valuation-aapl", ["AAPL"]))
+    ev = app.tick()["valuation-aapl"]
+    assert ev["phase"] == "session" and set(ev["quotes"]) == {"AAPL"}
+    assert ev["derived"] == {"quotes": ev["quotes"]} and ev["quotes"]["AAPL"]["price"] == 101.0
+
+
+def test_generic_page_off_session_polls_nothing(tmp_path):
+    fq = FakeQuotes()
+    app = _app(Clock(ny(2026, 12, 15, 17)), fq)
+    app.register(_generic(tmp_path, "trading-aapl", ["AAPL"]))
+    assert "trading-aapl" not in app.tick() and fq.calls == []
+
+
+def test_shared_symbol_polled_once(tmp_path):
+    fq = FakeQuotes()
+    app = _app(Clock(ny(2026, 12, 15, 10)), fq)
+    built = ny(2026, 12, 15, 9)
+    app.register(_page(tmp_path, "market", "market", _indices(built), built))
+    app.register(_generic(tmp_path, "options-spx", ["^GSPC"]))
+    app.tick()
+    assert fq.calls[0].count("^GSPC") == 1
+
+
+def test_generic_page_without_symbols_serves_and_chats(tmp_path, running):
+    chat = FakeChat()
+    app = _app(Clock(ny(2026, 12, 15, 10)), chat=chat)
+    pg = _generic(tmp_path, "retirement", with_input=False)
+    app.register(pg)
+    assert app.tick() == {}
+    server = running(app)
+    status, body = _get(server, f"/{TOKEN}/retirement")
+    assert status == 200 and b'id="chat-bar"' in body and b"retirement" in body
+    status, _, _ = _chat(server, "POST", f"/{TOKEN}/chat?page=retirement", {"question": "what?", "card": "val-card"})
+    assert status == 200
+    page, _, card, _ = chat.asked[0]
+    assert page.input_paths == [str(pg.fragment_path)] and page.card_titles == {"val-card": "Fair value"}
+    assert _first_event(server, "retirement")["phase"] == "session"
+
+
+def test_generic_page_from_earlier_day_keeps_chat(tmp_path, running):
+    chat = FakeChat()
+    app = _app(Clock(ny(2026, 12, 16, 10)), chat=chat)
+    app.register(_generic(tmp_path, "valuation-aapl", ["AAPL"], built_at=ny(2026, 12, 15, 9)))
+    server = running(app)
+    assert _first_event(server, "valuation-aapl")["frozen"] is True
+    status, _, _ = _chat(server, "POST", f"/{TOKEN}/chat?page=valuation-aapl", {"question": "why?"})
+    assert status == 200 and chat.asked
+
+
+def test_register_route_generic_page(tmp_path, running):
+    app = _app(Clock(ny(2026, 12, 15, 10)))
+    server = running(app)
+    pg = _generic(tmp_path, "valuation-aapl")
+    body = {"name": "valuation-aapl", "kind": "page", "fragment_path": str(pg.fragment_path),
+            "input_path": str(pg.input_path), "symbols": ["AAPL", "MSFT"]}
+    status, data = _post(server, f"/{TOKEN}/register", json.dumps(body))
+    assert status == 200 and json.loads(data)["pages"] == ["valuation-aapl"]
+    entry = app._pages["valuation-aapl"]
+    assert entry.symbols == ["AAPL", "MSFT"] and entry.page.built_at.tzinfo is not None
+    del body["input_path"]
+    body["name"] = "spending"
+    body["symbols"] = []
+    assert _post(server, f"/{TOKEN}/register", json.dumps(body))[0] == 200
+    for bad in ({"symbols": "AAPL"}, {"symbols": ["bad symbol!"]}, {"kind": "nope"}):
+        assert _post(server, f"/{TOKEN}/register", json.dumps({**body, **bad}))[0] == 400
+
+
+def test_generic_page_input_need_not_be_json(tmp_path) -> None:
+    """A generic page's input is read only by chat, as text; a non-JSON file must not refuse the page."""
+    from second_opinion.live import server
+    frag = tmp_path / "f.html"; frag.write_text("<main>x</main>")
+    inp = tmp_path / "notes.md"; inp.write_text("# not json")
+    from datetime import datetime, timezone
+    page = server.Page(name="notes", kind="page", fragment_path=frag, input_path=inp, built_at=datetime.now(timezone.utc))
+    assert server._load(page).page.name == "notes"

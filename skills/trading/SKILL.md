@@ -179,7 +179,7 @@ Pick the case that matches the request.
 3. Build the `signals.py` input: `prices` from the full `history.py` rows (not just date + close), `"series": true`, `"pivots": 3`, and `benchmark` from the benchmark rows when you fetched them.
 4. Run `signals.py` and write the result to `DIR/signals.json`.
 5. Run `render.py --in DIR/signals.json --prices DIR/history.json --out DIR/trading.html`.
-6. Publish the HTML with the Artifact tool: icon chart, description "SYMBOL trading signals as of DATE". On later runs for the same symbol, republish the same file path so the link stays stable.
+6. Show the page by the "Show the page" rule as `trading-SYMBOL`, live `SYMBOL`; on `static`, publish the HTML with the Artifact tool: icon chart, description "SYMBOL trading signals as of DATE". On later runs for the same symbol, republish the same file path so the link stays stable.
 7. Reply with the page format below.
 8. If the Artifact tool is not available in the session, follow the "No Artifact tool" rule: save the page with `local_page.py` and reply with the page format. The markdown fallback is the last resort.
 
@@ -348,6 +348,7 @@ Every news item, analyst action, data release, or calendar entry you present car
 5. Items appear newest first with the date inline, e.g. "(Sep 8, 2026, Reuters)".
 </research_dating>
 
+- **Show the page.** Run `${CLAUDE_PLUGIN_ROOT}/skills/get-started/scripts/live_server.py show --page NAME=PAGE.html --input NAME=RESULT.json` with the skill's Python, plus `--live NAME=SYMS` when the step names symbols. RESULT.json is the file the render step read. On `url`, give `url.NAME` as the page link; skip the Artifact tool. On `static`, publish as the step says and say why.
 - **No Artifact tool.** When the session has no Artifact tool, still render the page and skip only the publish step. Then run `"${SNAPTRADE_PY:-python3}" "${CLAUDE_PLUGIN_ROOT}/skills/get-started/scripts/local_page.py" --in PAGE.html` on the rendered file. It saves a standalone copy and opens it in the browser.
 - After `local_page.py`, reply with the page format and give its `path` where the artifact link goes. Write the markdown fallback only when no page was rendered or `local_page.py` exits non-zero.
 - Never provide buy, sell, or hold recommendations. If a user asks whether they should buy, sell, or hold a security, state clearly that you cannot make investment recommendations, then present relevant analysis they can use to make their own decision.

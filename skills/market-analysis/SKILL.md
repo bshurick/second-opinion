@@ -128,7 +128,7 @@ Run with the Bash tool. Every script prints JSON.
 | `earnings.py` | Next earnings date and next ex-dividend date per symbol. Takes 1-20 symbols. |
 | `flows.py` | CFTC positioning by trader class, sector ETF flows, retail money-fund cash, and FINRA short volume. |
 | `render.py` | Turns a saved `flows.py` result (`--in`) and/or a saved `indices.py` result (`--indices`) into the page. At least one is required. `--summary` adds the headline analysis card. Prints `{"out", "title", "indices", "contracts", "funds", "flags"}`, plus `for_you_dropped` when `for_you` was dropped because `portfolio-last-check.json` shows no full read today. |
-| `live_server.py` | In `live` mode: serves the rendered page on this Mac (127.0.0.1) and ticks prices during the US session. `ensure` prints `{"url": {"market"}, "pid", "port", "started"}`, or `{"live_off": true, "until"}` from 20:00 to 04:00 New York (nothing starts); exit 2 for bad arguments or a missing input, 5 when the server did not start or answer. `status` and `stop` also exist. |
+| `live_server.py` | In `live` mode: serves the rendered page on this Mac (127.0.0.1) and ticks prices during the US session. It serves at any hour; from 20:00 to 04:00 New York prices stay at the last close. `ensure` prints `{"url": {"market"}, "pid", "port", "started"}`; exit 2 for bad arguments or a missing input, 5 when the server did not start or answer. `status` and `stop` also exist. |
 
 | `flows.py` flag | Effect |
 |---|---|
@@ -185,14 +185,14 @@ Use this case for "who is buying", "is money leaving equities", "are institution
 1. Run `indices.py --history --holdings` and write its output to `DIR/indices.json`. DIR is the session scratchpad. Read the levels from the file with the `history`, `series` and `daily` lists left out.
 2. Run `flows.py --history` once and write its output to `DIR/flows.json`. Add `--short SYM` when the question names a stock.
 3. Read the accounts: run the portfolio-analysis skill's `brief.py --no-headlines` (`"${CLAUDE_PLUGIN_ROOT}/skills/portfolio-analysis/scripts/brief.py" --no-headlines > DIR/portfolio.json`, about 10 seconds). If it fails for any reason, including an expired E*Trade login or that skill not being installed, go on without `for_you`, and do not raise the login prompt for this section alone.
-4. Read the page mode: `settings.py get pages.mode --plain`.
+4. Read the page mode: `settings.py get pages.mode --plain`. The live page is the delivery whenever it works: go static only when the mode is `static` (the person chose it) or `ensure` fails in step 7, never because of the hour or to save a step.
    - `live`: skip the check below. The page stays on this Mac, so `for_you` follows the rule for an owner-only page.
    - `static`: if an earlier Market Flows page exists, check it with `get_artifact`. Leave `for_you` out unless its read mode is `owner` or the page is new. An artifact keeps its link across republishes, and the fold only hides text that is still in the HTML. If the check fails, leave `for_you` out.
 5. Write the headline analysis to `DIR/summary.json`, following the section below. Include `for_you` only when steps 3 and 4 both allow it.
 6. Run `render.py --in DIR/flows.json --indices DIR/indices.json --out DIR/market.html --summary DIR/summary.json`. If the output holds `for_you_dropped`, the accounts read did not count as a full read today and the card went out without that section.
 7. Deliver the page by mode.
-   - `live`: run `live_server.py ensure --page market=DIR/market.html --market-input DIR/indices.json`. Skip `get_artifact` and the Artifact tool. The page opens on this Mac at `url.market` and ticks prices during the US session. The analysis stays as written.
-   - If `ensure` exits non-zero or prints `live_off`, use the static flow for this run and say so in one line (for `live_off`: "Live pages are off until 4 AM Eastern; this run is static."). Run the step 4 `static` check first. If it fails, or the page is not owner-only and not new, rewrite `summary.json` without `for_you` and rerun step 6 before publishing.
+   - `live`: run `live_server.py ensure --page market=DIR/market.html --market-input DIR/indices.json`. Skip `get_artifact` and the Artifact tool. The page opens on this Mac at `url.market` and ticks prices during the US session; outside it, prices stay at the last close. The analysis stays as written.
+   - Only if `ensure` exits non-zero, use the static flow for this run and say so in one line with its `error`. Run the step 4 `static` check first. If it fails, or the page is not owner-only and not new, rewrite `summary.json` without `for_you` and rerun step 6 before publishing.
    - `static`: publish the HTML with the Artifact tool: icon chart, description "Market flows and positioning as of DATE". On later runs republish the same file path so the link stays stable.
 8. Reply with the flows page format below. In `live` mode, put `url.market` where the artifact link goes.
 9. If the Artifact tool is not available in the session, follow the "No Artifact tool" rule: save the page with `local_page.py` and reply with the page format. The markdown fallback is the last resort.

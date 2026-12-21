@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Usage: live_server.py ensure --page NAME=FRAGMENT [--page ...] [--market-input INDICES.json]
-                         [--brief-input KEEP.json] [--no-open]
+                         [--brief-input KEEP.json] [--input NAME=JSON] [--live NAME=SYM,SYM] [--no-open]
+       live_server.py show  (the same arguments as ensure)
        live_server.py status
        live_server.py stop
 
@@ -13,14 +14,23 @@ registered. State lives in ``<data dir>/live/``: ``server.json`` (pid, port, tok
 ``server.log``. ``status`` reports whether the server answers; ``stop`` signals only the pid recorded in
 ``server.json``, and only while that process is alive and answering.
 
-Live pages are off from 20:00 to 04:00 New York: ``ensure`` then starts nothing and prints
-{"live_off": true, "until": "<ISO time of the next 04:00 New York>"} (exit 0).
+``ensure`` serves at any hour. From 20:00 to 04:00 New York the server polls nothing, so a page shows
+its prices as of the last close; the server stops after 30 minutes with no open tab, as it does outside
+the session by day.
 
 ``serve`` is internal (``ensure`` starts it). Test-only: SECOND_OPINION_LIVE_FAKE_QUOTES=1 makes the server
-return no quotes, load no broker hub, and read the clock (``ensure``'s too) as 10:00 New York on 2026-12-15,
+return no quotes, load no broker hub, and read the clock as 10:00 New York on 2026-12-15,
 so it touches no network.
 
-Prints {"url": {"market", "brief"}, "pid", "port", "started"} for ensure.
+Any page name other than ``market`` and ``brief`` (lowercase letters, digits, - and _, up to 32) is a generic
+page: ``--input NAME=JSON`` is its data file, read by the page's chat, and ``--live NAME=SYM,SYM`` the symbols
+whose quotes it receives during the session. A generic page with no symbols is served for its chat alone.
+
+``show`` is how a skill delivers a page: with ``pages.mode`` static it prints {"static": true, "why":
+"pages.mode is static"} and starts nothing; otherwise it runs ``ensure``, and when the server fails it prints
+{"static": true, "why": <the error>}, exit 0, so the skill publishes the artifact instead.
+
+Prints {"url": {"market", "brief", <other page names>}, "pid", "port", "started"} for ensure.
 Exit codes: 0, 2 (bad arguments, a missing or unreadable input file), 5 (the server did not start in 5 s, or
 did not answer a page registration).
 """
@@ -51,15 +61,16 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "lib"))
 from second_opinion import config, output  # noqa: E402
 from second_opinion.errors import ApiError, InvalidInput  # noqa: E402
 
-USAGE = "usage: live_server.py ensure --page NAME=FRAGMENT ... [--market-input F] [--brief-input F] [--no-open] | status | stop"
+USAGE = ("usage: live_server.py ensure|show --page NAME=FRAGMENT ... [--market-input F] [--brief-input F] "
+         "[--input NAME=JSON] [--live NAME=SYM,SYM] [--no-open] | status | stop")
 START_WAIT = 5.0
-KINDS = ("market", "brief")
+KINDS = ("market", "brief")  # pages with a kind of their own; any other name is a generic page
+_NAME = re.compile(r"^[a-z][a-z0-9_-]{0,31}$")  # as the server checks them
+_RESERVED = {"stream", "register", "chat"}
+_SYMBOL = re.compile(r"^[A-Za-z0-9^=._-]{1,15}$")
+MAX_SYMBOLS = 50  # as the server caps a page
 FAKE_ENV = "SECOND_OPINION_LIVE_FAKE_QUOTES"
 FAKE_NOW = datetime(2026, 12, 15, 15, 0, tzinfo=timezone.utc)  # 10:00 New York
-
-
-def _now() -> datetime:
-    return FAKE_NOW if os.environ.get(FAKE_ENV) else datetime.now(timezone.utc)
 
 
 class _Parser(argparse.ArgumentParser):
@@ -105,7 +116,7 @@ def _alive(pid: int) -> bool:
 
 def _ps(pid: int, field: str) -> str:
     try:
-        out = subprocess.run(["ps", "-p", str(pid), "-o", field], capture_output=True, text=True, timeout=5)
+        out = subprocess.run(["ps", "-ww", "-p", str(pid), "-o", field], capture_output=True, text=True, timeout=5)
     except (OSError, subprocess.SubprocessError):
         return ""
     return out.stdout.strip()
@@ -159,13 +170,21 @@ def _lock():
             fcntl.flock(fh, fcntl.LOCK_UN)
 
 
+# The server is on 127.0.0.1: never route to it through a proxy (macOS hands urllib the system proxy).
+_LOCAL = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+
+def _open(req, timeout: float):
+    return _LOCAL.open(req, timeout=timeout)
+
+
 def _base(st: dict) -> str:
     return f"http://127.0.0.1:{st['port']}/{st['token']}"
 
 
 def _answers(st: dict) -> bool:
     try:
-        with urllib.request.urlopen(_base(st) + "/", timeout=2) as r:
+        with _open(_base(st) + "/", timeout=2) as r:
             return r.status == 200
     except (OSError, urllib.error.URLError):
         return False
@@ -185,7 +204,7 @@ def _post_register(st: dict, body: dict) -> dict:
         headers={"Content-Type": "application/json"},
     )
     try:
-        with urllib.request.urlopen(req, timeout=5) as r:
+        with _open(req, timeout=5) as r:
             return json.loads(r.read())
     except urllib.error.HTTPError as exc:
         detail = exc.read().decode("utf-8", "replace")
@@ -235,38 +254,98 @@ def _session_fields() -> dict:
     return fields
 
 
-def ensure(args: list[str]) -> dict:
-    p = _Parser(prog="live_server.py ensure", add_help=False)
+def _pairs(specs: list[str], flag: str) -> dict[str, str]:
+    """``NAME=VALUE`` flags as a dict; a name given twice keeps the last value."""
+    out: dict[str, str] = {}
+    for spec in specs:
+        name, sep, value = spec.partition("=")
+        if not sep or not name or (not value and flag != "--live"):   # a renderer prints an empty "live" when nothing ticks
+            raise InvalidInput(f"{flag} takes NAME=VALUE, got {spec!r}")
+        out[name] = value
+    return out
+
+
+def _slug(name: str) -> str:
+    """A page name the server takes: the skills name pages after tickers and managers (deep-BRK.B)."""
+    if name in KINDS:
+        return name
+    slug = re.sub(r"[^a-z0-9_-]+", "-", name.lower()).strip("-_")
+    if slug and not slug[0].isalpha():
+        slug = "p-" + slug
+    slug = slug[:32].rstrip("-_")
+    if slug in _RESERVED:
+        slug += "-page"
+    if not _NAME.match(slug):
+        raise InvalidInput(f"page names need a letter or digit, got {name!r}")
+    return slug
+
+
+def _parse_pages(args: list[str], prog: str) -> tuple[list[dict], bool, list[str]]:
+    """The register bodies the arguments name, and --no-open. ``market`` and ``brief`` take their own inputs;
+    any other name is a generic page with an optional --input data file and optional --live symbols."""
+    p = _Parser(prog=prog, add_help=False)
     p.add_argument("--page", action="append", default=[])
     p.add_argument("--market-input")
     p.add_argument("--brief-input")
+    p.add_argument("--input", action="append", default=[])
+    p.add_argument("--live", action="append", default=[])
     p.add_argument("--no-open", action="store_true")
     ns = p.parse_args(args)
-    inputs = {"market": ns.market_input, "brief": ns.brief_input}
+    named = {"market": ns.market_input, "brief": ns.brief_input}
+    frags, inputs, live = _pairs(ns.page, "--page"), _pairs(ns.input, "--input"), _pairs(ns.live, "--live")
+    for flag, extra in (("--input", inputs), ("--live", live)):
+        stray = sorted(set(extra) - set(frags))
+        if stray:
+            raise InvalidInput(f"{flag} names no --page: {', '.join(stray)}")
     pages: list[dict] = []
-    for spec in ns.page:
-        name, sep, frag = spec.partition("=")
-        if not sep or not name or not frag:
-            raise InvalidInput(f"--page takes NAME=FRAGMENT, got {spec!r}")
-        if name not in KINDS:
-            raise InvalidInput(f"--page name must be one of {', '.join(KINDS)}, got {name!r}")
-        if not inputs[name]:
-            raise InvalidInput(f"--page {name} needs --{name}-input")
-        pages.append({
-            "name": name, "kind": name,
-            "fragment_path": str(_file(frag, f"{name} page")),
-            "input_path": str(_file(inputs[name], f"{name} input")),
-            **_session_fields(),
-        })
+    not_live: list[str] = []
+    for name, frag in frags.items():
+        body = {"name": _slug(name), "given": name, "fragment_path": str(_file(frag, f"{name} page")), **_session_fields()}
+        if name in KINDS:
+            if not named[name]:
+                raise InvalidInput(f"--page {name} needs --{name}-input")
+            body.update(kind=name, input_path=str(_file(named[name], f"{name} input")))
+        else:
+            # a symbol that cannot tick (an odd broker form, or past the cap) stays at its build price
+            symbols: list[str] = []
+            for x in (x.strip() for x in (live.get(name) or "").split(",")):
+                if not x:
+                    continue
+                if _SYMBOL.match(x) and len(symbols) < MAX_SYMBOLS and x.upper() not in symbols:
+                    symbols.append(x.upper())
+                elif not _SYMBOL.match(x) or len(symbols) >= MAX_SYMBOLS:
+                    not_live.append(x)
+            body.update(kind="page", symbols=symbols)
+            if name in inputs:
+                body["input_path"] = str(_file(inputs[name], f"{name} input"))
+        pages.append(body)
     if not pages:
         raise InvalidInput(f"{USAGE} (give at least one --page)")
+    return pages, ns.no_open, not_live
 
-    from second_opinion.live import clock
 
-    now = _now()
-    if clock.phase(now) == "stop":
-        return {"live_off": True, "until": clock.next_start(now).isoformat()}
+def ensure(args: list[str]) -> dict:
+    pages, no_open, not_live = _parse_pages(args, "live_server.py ensure")
+    return _ensure(pages, no_open, not_live)
 
+
+def show(args: list[str]) -> dict:
+    """Deliver pages by the saved mode: the live app's URLs, or {"static": true, "why"} for the artifact flow."""
+    pages, no_open, not_live = _parse_pages(args, "live_server.py show")
+    try:
+        from second_opinion import settings
+        mode = settings.pages_mode()
+    except Exception:  # noqa: BLE001 — unreadable settings: the live app is still the default
+        mode = "live"
+    if mode == "static":
+        return {"static": True, "why": "pages.mode is static"}
+    try:
+        return _ensure(pages, no_open, not_live)
+    except (ApiError, InvalidInput) as exc:   # the app did not start, or refused a page: the artifact flow takes it
+        return {"static": True, "why": str(exc)}
+
+
+def _ensure(pages: list[dict], no_open: bool, not_live: list[str] | None = None) -> dict:
     with _lock():
         st = _running()
         if st is not None and st.get("code") != _code_digest():   # started before a reinstall: old code in memory
@@ -275,17 +354,20 @@ def ensure(args: list[str]) -> dict:
         started = st is None
         if st is None:
             st = _start()
-        answers = {body["name"]: _post_register(st, body) for body in pages}
-    urls = {b["name"]: f"{_base(st)}/{b['name']}" for b in pages}
+        answers = {body["name"]: _post_register(st, {k: v for k, v in body.items() if k != "given"}) for body in pages}
+    urls = {b["given"]: f"{_base(st)}/{b['name']}" for b in pages}   # keyed by the name the skill gave
     first = answers[pages[0]["name"]]
     # a tab already showing this page reloads itself on the re-register; don't open a second one
     already_open = bool(first.get("replaced")) and int(first.get("connected") or 0) > 0
-    if not ns.no_open and not already_open:
+    if not no_open and not already_open:
         try:
-            webbrowser.open(urls[pages[0]["name"]])
+            webbrowser.open(urls[pages[0]["given"]])
         except Exception:  # noqa: BLE001 — a host with no browser still gets the URL
             pass
-    return {"url": {k: urls.get(k) for k in KINDS}, "pid": st["pid"], "port": st["port"], "started": started}
+    out = {"url": {**{k: urls.get(k) for k in KINDS}, **urls}, "pid": st["pid"], "port": st["port"], "started": started}
+    if not_live:
+        out["not_live"] = not_live
+    return out
 
 
 def status(args: list[str]) -> dict:
@@ -294,7 +376,7 @@ def status(args: list[str]) -> dict:
         return {"running": False, "pid": None, "port": None, "pages": []}
     pages: list[str] = []
     try:
-        with urllib.request.urlopen(_base(st) + "/", timeout=2) as r:
+        with _open(_base(st) + "/", timeout=2) as r:
             pages = re.findall(rf'href="/{re.escape(st["token"])}/([^"]+)"', r.read().decode())
     except (OSError, urllib.error.URLError):
         pass
@@ -350,10 +432,10 @@ def serve(args: list[str]) -> int:
 
 
 def run(args: list[str]):
-    if not args or args[0] not in ("ensure", "status", "stop", "serve"):
+    cmds = {"ensure": ensure, "show": show, "status": status, "stop": stop, "serve": serve}
+    if not args or args[0] not in cmds:
         raise InvalidInput(USAGE)
-    cmd, rest = args[0], args[1:]
-    return {"ensure": ensure, "status": status, "stop": stop, "serve": serve}[cmd](rest)
+    return cmds[args[0]](args[1:])
 
 
 def main(argv: list[str] | None = None) -> int:

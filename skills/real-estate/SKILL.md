@@ -91,7 +91,7 @@ A call with no question (the skill invoked on its own) asks one question, which 
 5. Run the script once per scenario and write the output to `DIR/real-estate.json` (DIR is the session scratchpad).
 6. For `rent_vs_buy` and for a `rental` projection, also run a pessimistic scenario (lower appreciation and rent growth, higher rate) unless the user fixed those inputs. Keep its JSON. For `rental`, passing `"scenarios": true` returns the grid in one call instead.
 7. Run `render.py --in DIR/real-estate.json --out DIR/real-estate.html`.
-8. Publish the HTML with the Artifact tool: icon calculator, description naming the calculator and its key input, for example "Mortgage on a $375,000 home at 6.5%". Republish the same file path on later runs so the link stays stable.
+8. Show the page by the "Show the page" rule as `real-estate`; on `static`, publish the HTML with the Artifact tool: icon calculator, description naming the calculator and its key input, for example "Mortgage on a $375,000 home at 6.5%". Republish the same file path on later runs so the link stays stable.
 9. Reply with the published-page format below.
 10. If the Artifact tool is not available in the session, follow the "No Artifact tool" rule: save the page with `local_page.py` and reply with the page format. The markdown fallback is the last resort.
 
@@ -114,8 +114,9 @@ Run this only when the person asks for a deep review by name.
 7. Dispatch the Red team with `case.json` and the output. Apply its changes where its sources hold up, and keep each rejected change in `notes` with the reason.
 8. Run `property_case.py` again. Write `page.json`: `as_of`, `headline`, `summary`, `case`, `missing_roles`, `notes`.
    - The headline names what the result rests on and how solid that is, in 25 words or fewer. The summary gives the central result, the strongest evidence against it and what is still unknown.
-9. Run `render_case.py`. Publish the page with the Artifact tool: icon chart, description "Property deep review: SUBJECT as of DATE". If the Artifact tool is not available in the session, follow the "No Artifact tool" rule: save the page with `local_page.py` and reply with the page format. The markdown fallback is the last resort.
-10. Run `case_store.py save --in DIR/deep-property/page.json --source <page link>`.
+9. Run `render_case.py`. Show the page by the "Show the page" rule as `property-review`; on `static`, publish it with the Artifact tool: icon chart, description "Property deep review: SUBJECT as of DATE".
+   - If the Artifact tool is not available in the session, follow the "No Artifact tool" rule: save the page with `local_page.py` and reply with the page format. The markdown fallback is the last resort.
+10. Run `case_store.py save --in DIR/deep-property/page.json --source <page link>`. The saved link is the https artifact link: when the page was shown live, publish it with the Artifact tool as well, since a live link ends when the app stops.
 
 **The user asks to re-check a deep review, or has a new number for one**
 
@@ -199,6 +200,7 @@ Money to 2 decimal places with thousands separators. Ratios as percentages to 2 
 - Never turn a breakeven year or IRR into advice. Describe what the numbers show and what is not modelled.
 - Cite the source of any mortgage rate or property-tax rate you looked up.
 - When the answer turns on the user's own tax or legal situation (a deduction, a 1031 exchange, depreciation recapture, a lease or title question), give the general rules, then say that a tax professional (CPA or enrolled agent) or an attorney can confirm how they apply to them.
+- **Show the page.** Run `${CLAUDE_PLUGIN_ROOT}/skills/get-started/scripts/live_server.py show --page NAME=PAGE.html --input NAME=RESULT.json` with the skill's Python, plus `--live NAME=SYMS` when the step names symbols. RESULT.json is the file the render step read. On `url`, give `url.NAME` as the page link; skip the Artifact tool. On `static`, publish as the step says and say why.
 - **No Artifact tool.** When the session has no Artifact tool, still render the page and skip only the publish step. Then run `"${SNAPTRADE_PY:-python3}" "${CLAUDE_PLUGIN_ROOT}/skills/get-started/scripts/local_page.py" --in PAGE.html` on the rendered file. It saves a standalone copy and opens it in the browser.
 - After `local_page.py`, reply with the page format and give its `path` where the artifact link goes. Write the markdown fallback only when no page was rendered or `local_page.py` exits non-zero.
 - Never provide buy, sell, or hold recommendations. If a user asks whether they should buy, sell, or hold a security, state clearly that you cannot make investment recommendations, then present relevant analysis they can use to make their own decision.

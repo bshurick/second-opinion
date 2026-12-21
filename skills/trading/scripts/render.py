@@ -36,14 +36,14 @@ BODY = """
 <p class="sub" id="asof">Price action and momentum statistics for one security.</p>
 <div id="explain"></div>
 <div class="tiles" id="tiles"></div>
-<section class="card"><h2 id="chart-h">Price</h2><p class="sub" id="chart-sub"></p><div id="price"></div>
+<section class="card" data-static="Closes"><h2 id="chart-h">Price</h2><p class="sub" id="chart-sub"></p><div id="price"></div>
   <div id="volume" style="margin-top:10px"></div><p class="note" id="chart-note"></p></section>
 <div class="grid2">
   <div class="card"><h2 id="h-ret">Trailing returns</h2><p class="sub">How much the price changed over the last week, month, quarter, half-year and year. Simple returns over trading-day windows: 1w = 5, 1m = 21, 3m = 63, 6m = 126, 12m = 252.</p><div id="returns"></div></div>
   <div class="card" id="rel-card"><h2 id="h-rel">Relative to benchmark</h2><p class="sub" id="rel-sub">Did this stock beat the market? Position return minus benchmark return over the same window, on the date-aligned series.</p><div id="relative"></div></div>
 </div>
-<section class="card"><h2 id="h-sig">Signals</h2><p class="sub">Every statistic the script computed, with the formula behind it; the same numbers as the tiles above, in one place.</p><div class="twrap" id="signals"></div></section>
-<section class="card" id="pivots-card" hidden><h2 id="h-piv">Swing pivots</h2><p class="sub" id="pivots-sub"></p><div class="grid2"><div class="twrap" id="pivot-highs"></div><div class="twrap" id="pivot-lows"></div></div></section>
+<section class="card" id="signals-card" data-static><h2 id="h-sig">Signals</h2><p class="sub">Every statistic the script computed, with the formula behind it; the same numbers as the tiles above, in one place.</p><div class="twrap" id="signals"></div></section>
+<section class="card" id="pivots-card" data-live-card hidden><h2 id="h-piv">Swing pivots</h2><p class="sub" id="pivots-sub"></p><div class="grid2"><div class="twrap" id="pivot-highs"></div><div class="twrap" id="pivot-lows"></div></div></section>
 <p class="note">Timing analysis of historical daily closes, not a recommendation to buy, sell, or hold. The horizon matters: 3-12 month relative strength is a documented continuation pattern, while a single bad week is mostly microstructure noise, and round-trip costs dominate short-horizon effects at retail scale. All figures are trailing statistics from a specific sample; regimes change, and none of this predicts future behaviour. Yahoo data is delayed. General information, not financial advice.</p>
 """
 
@@ -79,20 +79,37 @@ SCRIPT = r"""
   g('h-rel').innerHTML = `Relative to ${T('benchmark')}`;
   g('rel-sub').innerHTML = `Did this stock beat the market? Position return minus ${T('benchmark')} return over the same window, on the date-aligned series (${T('relative strength')}).`;
   g('h-piv').innerHTML = T('swing pivot', 'Swing pivots');
-  // tiles
-  const RT = S.returns || {}, GS = S.gap_stats;
+  // tiles: on the live app the price follows the tick (FA.livePrice) and so do its ratios to the moving averages
+  // and the 52-week range; every other statistic stays as computed from the closes
+  const RT = S.returns || {}, GS = S.gap_stats, PV = S.pivots || null;
+  const lsym = String(sym).toUpperCase(), buildPrice = S.last_close;
+  let price = buildPrice;
+  // a ratio of the price to a level: the script's own figure at the build price, the same sum on a later one
+  const vs = (lvl, stored) => price === buildPrice ? stored : (F.isNum(price) && F.isNum(lvl) && lvl > 0 ? price / lvl - 1 : null);
+  const cell = (v, field, fmt) => `<span data-live="${F.esc(lsym)}" data-field="${field}">${fmt(v)}</span>`;
+  const drawLive = () => {
+  price = F.livePrice(lsym, buildPrice);
+  const ticking = F.livePrice(lsym, null) !== null;
+  const v50 = vs(S.sma_50, S.price_vs_sma_50), v200 = vs(S.sma_200, S.price_vs_sma_200), vh = vs(S.high_52w, S.pct_from_52w_high), vl = vs(S.low_52w, S.pct_from_52w_low);
   const tiles = [
-    [T('closing price', 'Last close'), F.money(S.last_close), `12m ${pctS(RT['12m'])} · 1m ${pctS(RT['1m'])}`],
+    [ticking ? T('closing price', 'Price') : T('closing price', 'Last close'), cell(price, 'price', F.money), `12m ${pctS(RT['12m'])} · 1m ${pctS(RT['1m'])}` + (ticking ? ` · last close ${F.money(buildPrice)}` : '')],
     [T('momentum', 'Momentum 12-1'), `<span class="${F.cls(S.momentum_12_1)}">${pctS(S.momentum_12_1)}</span>`, '12-month return skipping the latest month'],
     [T('volatility', 'Annualized volatility'), F.pct(S.annualized_volatility), 'daily returns, trailing 252 days'],
     [T('drawdown', 'Current drawdown'), `<span class="${F.cls(S.current_drawdown)}">${F.pct(S.current_drawdown)}</span>`, `${T('max drawdown')} ${F.pct(S.max_drawdown)} over the series`],
-    [T('52-week high', 'From 52-week high'), `<span class="${F.cls(S.pct_from_52w_high)}">${pctS(S.pct_from_52w_high)}</span>`, `high ${F.money(S.high_52w)} · low ${F.money(S.low_52w)} (${pctS(S.pct_from_52w_low)} above)`],
-    [`vs ${T('sma', 'SMA')} 50 / 200`, `<span class="${F.cls(S.price_vs_sma_50)}">${pctS(S.price_vs_sma_50)}</span> <span class="muted">/</span> <span class="${F.cls(S.price_vs_sma_200)}">${pctS(S.price_vs_sma_200)}</span>`, `SMA 50 ${F.money(S.sma_50)} · SMA 200 ${F.money(S.sma_200)}`],
+    [T('52-week high', 'From 52-week high'), `<span class="${F.cls(vh)}">${cell(vh, 'vs', pctS)}</span>`, `high ${F.money(S.high_52w)} · low ${F.money(S.low_52w)} (${cell(vl, 'vs', pctS)} above)`],
+    [`vs ${T('sma', 'SMA')} 50 / 200`, `<span class="${F.cls(v50)}">${cell(v50, 'vs', pctS)}</span> <span class="muted">/</span> <span class="${F.cls(v200)}">${cell(v200, 'vs', pctS)}</span>`, `SMA 50 ${F.money(S.sma_50)} · SMA 200 ${F.money(S.sma_200)}`],
   ];
   if ('atr_14_pct' in S) tiles.push([T('atr', 'ATR 14'), F.pct(S.atr_14_pct, 2), GS ? `${T('gap', 'gaps')} up ${GS.up_gap_count} · down ${GS.down_gap_count} (${F.pct(GS.up_gap_frequency)} of days gap up)` : 'of last close']);
   if ('relative_volume_20_252' in S) tiles.push([T('relative volume', 'Relative volume 20/252'), F.isNum(S.relative_volume_20_252) ? F.num(S.relative_volume_20_252) + '×' : '—', `${T('liquidity', 'avg $ volume')} 20d ${F.money(S.avg_dollar_volume_20, 0)}`]);
   g('tiles').innerHTML = tiles.map(([k, v, d]) => `<div class="tile"><div class="k">${k}</div><div class="v">${v}</div><div class="d">${d}</div></div>`).join('');
   FA.armTerms(g('tiles'));
+  // pivots: each level and how far it sits from the price (level / price - 1)
+  if (PV) {
+    const tb = (title, list) => `<table><thead><tr><th class="l">${title}</th><th>${T('closing price', 'Close')}</th><th>From price</th></tr></thead><tbody>` + ((list || []).length ? list.map(p => { const d = F.isNum(p.close) && F.isNum(price) && price > 0 ? p.close / price - 1 : null;
+      return `<tr><td class="l">${F.esc(p.date)}</td><td>${F.money(p.close)}</td><td class="${F.cls(d)}">${cell(d, 'dist', pctS)}</td></tr>`; }).join('') : '<tr><td class="l muted" colspan="3">none</td></tr>') + '</tbody></table>';
+    g('pivot-highs').innerHTML = tb(T('swing high', 'Swing highs'), PV.highs); g('pivot-lows').innerHTML = tb(T('swing low', 'Swing lows'), PV.lows); }
+  };
+  PAGE.add({draw: drawLive});
   // price chart: closes + moving-average series on one axis, pivot levels as dashed reference lines
   const SER = S.series || {};
   const series = [{name: 'Close', points: rows.map(r => [ts(r.date), r.close]), color: F.S[0]}];
@@ -100,7 +117,7 @@ SCRIPT = r"""
     const pts = (SER[key] || []).filter(p => p && p.date && F.isNum(p.value)).map(p => [ts(p.date), p.value]);
     if (pts.length) series.push({name: label, points: pts, color});
   }
-  const PV = S.pivots || null, NLEV = 3;
+  const NLEV = 3;
   const levels = PV ? [...(PV.highs || []).slice(0, NLEV).map(p => ({...p, kind: 'H', color: F.S[3]})), ...(PV.lows || []).slice(0, NLEV).map(p => ({...p, kind: 'L', color: F.S[4]}))].filter(p => F.isNum(p.close)) : [];
   g('chart-h').textContent = sym ? `${sym} price` : 'Price';
   if (!rows.length) {
@@ -189,9 +206,7 @@ SCRIPT = r"""
     present.map(([k, d, f]) => `<tr><td class="l"><code>${F.esc(k)}</code></td><td>${f(get(k))}</td><td class="l" style="white-space:normal;color:var(--ink2)">${F.esc(d)}</td></tr>`).join('') + '</tbody></table>';
   // pivots
   if (PV) { g('pivots-card').hidden = false;
-    g('pivots-sub').innerHTML = `Recent turning points in the price, the levels traders watch as ${T('support and resistance')}. Close-based ${PV.k}-bar swing pivots: a pivot high is a close strictly above the ${PV.k} closes on each side (a low: strictly below); the most recent 10 of each, latest first.`;
-    const tb = (title, list) => `<table><thead><tr><th class="l">${title}</th><th>${T('closing price', 'Close')}</th></tr></thead><tbody>` + ((list || []).length ? list.map(p => `<tr><td class="l">${F.esc(p.date)}</td><td>${F.money(p.close)}</td></tr>`).join('') : '<tr><td class="l muted" colspan="2">none</td></tr>') + '</tbody></table>';
-    g('pivot-highs').innerHTML = tb(T('swing high', 'Swing highs'), PV.highs); g('pivot-lows').innerHTML = tb(T('swing low', 'Swing lows'), PV.lows); }
+    g('pivots-sub').innerHTML = `Recent turning points in the price, the levels traders watch as ${T('support and resistance')}. Close-based ${PV.k}-bar swing pivots: a pivot high is a close strictly above the ${PV.k} closes on each side (a low: strictly below); the most recent 10 of each, latest first. From price is how far each level sits above (+) or below (−) the price.`; }
   // card help
   const card = id => g(id).parentElement;
   F.help(card('chart-h'), {lead: `${sym ? F.esc(sym) : 'The'} daily closing price with its moving averages and recent turning points.`,

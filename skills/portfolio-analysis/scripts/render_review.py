@@ -57,7 +57,7 @@ table.links td,table.links th{padding:3px 8px 3px 0;border-bottom:1px solid var(
 <p class="sub" id="sub"></p>
 <div class="tiles" id="tiles"></div>
 <section class="card" id="about-card" data-help="none"><h2>What this review did</h2><div id="about"></div><div id="intro"></div></section>
-<section class="card" id="found-card" data-help="none"><h2>What it found</h2>
+<section class="card" id="found-card" data-edge="analysis" data-help="none"><h2>What it found</h2>
 <div class="lead"><p class="h" id="headline"></p><p class="s" id="summary"></p></div>
 <h3 class="mini">Conclusions</h3><ul class="plain" id="conclusions"></ul>
 <h3 class="mini">The same result in numbers</h3><ul class="plain" id="numbers"></ul>

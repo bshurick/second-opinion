@@ -269,7 +269,7 @@ KEYS: dict[str, Key] = {
     "taxes.long_term_rate": Key(_d("taxes", "long_term_rate"), "Long-term rate", "tax rate on long-term gains", _rate),
     "taxes.short_term_gain_policy": Key(None, "Short-term gains", "hold or allow selling into short-term gains", _choice(GAIN_POLICIES, nullable=True)),
     "guardrails.pre_buy_check": Key(True, "Pre-buy check", "check a buy against the plan before ordering", _bool),
-    "pages.mode": Key(_d("pages", "mode"), "Pages: mode", "live (the default) serves the market and brief pages from a local app whose prices update during the session; static publishes a fixed claude.ai page", _choice(("live", "static"))),
+    "pages.mode": Key(_d("pages", "mode"), "Pages: mode", "live (the default) serves every page from a local app with chat, prices updating during the session where a page is price-led; static publishes fixed claude.ai pages", _choice(("live", "static"))),
     "replies.follow_ups": Key(False, "Follow-ups", "end replies with follow-up suggestions", _bool),
     "replies.pages": Key(True, "Pages", "publish long answers as pages", _bool),
     "lessons": Key(False, "Lessons", "learn from reviewed outcomes", _bool),

@@ -307,7 +307,7 @@ A call with no ticker (the skill invoked on its own) asks one question, which co
 13. Deliver the page.
     1. Write the results you ran, including `returns`, to one file, `DIR/valuation.json`: the `render.py` input object from Background. DIR is the session scratchpad.
     2. Run `render.py --in DIR/valuation.json --out DIR/valuation.html`.
-    3. Publish the HTML with the Artifact tool: icon chart, description "Valuation: SYMBOL at PRICE". Republish the same file path on later runs so the link stays stable.
+    3. Show the page by the "Show the page" rule as `valuation-SYMBOL`, live `SYMBOL`; on `static`, publish the HTML with the Artifact tool: icon chart, description "Valuation: SYMBOL at PRICE". Republish the same file path on later runs so the link stays stable.
     4. Reply with the published-page format below.
 14. If the Artifact tool is not available in the session, follow the "No Artifact tool" rule: save the page with `local_page.py` and reply with the page format. The markdown fallback is the last resort.
 15. With several companies, skip the page and reply with one row each: price, bear / base / bull value, and the base-case annualized return.
@@ -393,8 +393,8 @@ A call with no ticker (the skill invoked on its own) asks one question, which co
     - Write `company.summary`: two or three sentences, at most 80 words, on what the business sells, to whom, where, and how it earns, taken from the research pack. Do not give advice.
     - A `custom` block carries the JSON its script printed as `result`.
     - If it exits 2, fix the block or ledger entry the `error` names and rerun.
-13. Publish `DIR/deep-SYMBOL/page.html` with the Artifact tool: icon chart, description "Deep valuation: SYMBOL at PRICE". Republish the same path on later runs.
-14. If the stock-screener skill is installed and the company is already a saved pick, or the person holds it or asks to track it, save the baseline: `picks.py save-deep SYMBOL --case DIR/deep-SYMBOL --source <page link>`. The case folder lives in the session scratchpad, which is cleared, so this is what later re-checks measure against. The deep picker saves its own picks.
+13. Show `DIR/deep-SYMBOL/page.html` by the "Show the page" rule as `deep-SYMBOL`, live `SYMBOL`; on `static`, publish it with the Artifact tool: icon chart, description "Deep valuation: SYMBOL at PRICE". Republish the same path on later runs.
+14. If the stock-screener skill is installed and the company is already a saved pick, or the person holds or tracks it, save the baseline: `picks.py save-deep SYMBOL --case DIR/deep-SYMBOL --source <artifact link>`, publishing a live-shown page with the Artifact tool for it. The scratchpad case folder is cleared, so later re-checks measure against this. The deep picker saves its own picks.
 15. Reply in the deep format below. If the Artifact tool is not available in the session, follow the "No Artifact tool" rule: save the page with `local_page.py` and reply with the page format. The markdown fallback is the last resort. When the baseline was not saved, end with one line offering to save it for re-checks.
 
 ## Reply format
@@ -454,7 +454,6 @@ The page carries the sensitivity grids, checklists, owner earnings, normalized b
 **Deep mode, markdown fallback:** the same parts without the link, plus the full ledger as a list (belief, verdict, the deciding evidence with sources).
 
 ## Rules
-
 - Before discussing whether to add to, trim or size a position, follow the session's portfolio check rule: work from holdings read today.
 
 - Every number comes from the scripts, or from a `custom/*.py` the Red team reran and the page labels. Present those numbers; do not recompute them by hand.
@@ -480,6 +479,7 @@ Every news item, analyst action, data release, or calendar entry you present car
 5. Items appear newest first with the date inline, e.g. "(Sep 8, 2026, Reuters)".
 </research_dating>
 
+- **Show the page.** Run `${CLAUDE_PLUGIN_ROOT}/skills/get-started/scripts/live_server.py show --page NAME=PAGE.html --input NAME=RESULT.json` with the skill's Python, plus `--live NAME=SYMS` when the step names symbols. RESULT.json is the file the render step read. On `url`, give `url.NAME` as the page link; skip the Artifact tool. On `static`, publish as the step says and say why.
 - **No Artifact tool.** When the session has no Artifact tool, still render the page and skip only the publish step. Then run `"${SNAPTRADE_PY:-python3}" "${CLAUDE_PLUGIN_ROOT}/skills/get-started/scripts/local_page.py" --in PAGE.html` on the rendered file. It saves a standalone copy and opens it in the browser.
 - After `local_page.py`, reply with the page format and give its `path` where the artifact link goes. Write the markdown fallback only when no page was rendered or `local_page.py` exits non-zero.
 - Never provide buy, sell, or hold recommendations. If a user asks whether they should buy, sell, or hold a security, state clearly that you cannot make investment recommendations, then present relevant analysis they can use to make their own decision.

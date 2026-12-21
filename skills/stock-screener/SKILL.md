@@ -306,7 +306,7 @@ The funnel has five steps, in order. Say which step you are on.
    3. Run `screen.py` once.
    4. If the survivors number fewer than about 5 or more than about 60, loosen or tighten with `--set` and rerun. Name the test that did the most narrowing (the biggest drop in `funnel`).
    5. Write `screen.py`'s output to `DIR/screen.json` (DIR is the session scratchpad) and run `render.py --in DIR/screen.json --out DIR/screen.html`.
-   6. Publish it with the Artifact tool: icon table, description "Stock screen: PRESET as of DATE". Republish the same path on later runs.
+   6. Show it by the "Show the page" rule as `screen-PRESET`, live the render output's `live` symbols; on `static`, publish it with the Artifact tool: icon table, description "Stock screen: PRESET as of DATE". Republish the same path on later runs.
    7. Reply with the screen format below.
    8. In that reply, if the portfolio brief shows one sector above about a quarter of the portfolio, say which survivors would add to it. Each survivor carries its `sector`.
 2. **Shortlist.**
@@ -386,7 +386,7 @@ The scripts do the fetching and the file assembly. Do not write `macro.md`, `poo
     - In its step 1, run `deep_prep.py SYMBOL --case DIR/deep-SYMBOL --plan valuation-picker` with one `--industry FILE` flag per file: the `industries/group<N>.json` that holds the finalist's industry, and its `industries/group<N>.md`. A finalist no scan covers (`industry` is null in `pool.json`) gets no `--industry` flag.
     - With five finalists, run no second thread round in any valuation. The `picker-5` plan counts 19 searches for each.
     - Stop each valuation after its page is published. The picker saves the picks and writes the one reply.
-    - Keep each finalist's https page link for step 14.
+    - Keep each finalist's https page link for step 14: publish each finalist's page with the Artifact tool, not through `show`, since a live link ends when the app stops.
     - If a valuation cannot finish (its `deep_prep.py` exits 5, or it never reaches a `deep_run.py` run), leave that finalist out of step 14 and say so in `notes`.
 13. Write `DIR/pick-DATE/picks-notes.json`:
     - `picks`: for every finalist, `{"SYM": {"thesis": "...", "bad_pick": "..."}}`, both from its deep valuation. Write one for each finalist: the gate has not run yet, and `pick_assemble.py` drops the entry of a finalist that fails it. `missing_roles` lists the scanners, quick readers and valuation roles that failed; `notes` anything cut to stay within the plan and the finalists left out.
@@ -395,7 +395,7 @@ The scripts do the fetching and the file assembly. Do not write `macro.md`, `poo
     - It runs the gate, and writes `gate.json`, `gate.out.json`, `pick.json` and `page.html`.
     - It exits 2 when the finalists are not the selection's finalists in its order, when a recorded card changed since, or when a valuation is stale, unred-teamed or has no best case. Fix what the `error` names — rerun `pick_select.py` when the selection itself changed — and rerun. Nothing was written.
     - If `flags` is not empty, do what `references/picker-flags.md` says.
-15. Publish `DIR/pick-DATE/page.html` (the `out` path) with the Artifact tool: icon search, description "Deep picks as of DATE" ("Deep growth picks as of DATE" for a growth run).
+15. Show `DIR/pick-DATE/page.html` (the `out` path) by the "Show the page" rule as `picks`, live the render output's `live` symbols; on `static`, publish it with the Artifact tool: icon search, description "Deep picks as of DATE" ("Deep growth picks as of DATE" for a growth run).
 16. Run each command in `save_commands` exactly as printed. Each saves one pick for re-checks and carries `--style growth` or `--style value`.
 17. Reply in the deep-picker format. Take the picks from `picks`, the near misses from `near_misses`, and each one's returns and failed test from `gate.out.json` (`central.irr`, `worst.irr`, `reasons`; for a growth run also `best_multiple` and `best.irr`).
 
@@ -403,7 +403,7 @@ The scripts do the fetching and the file assembly. Do not write `macro.md`, `poo
 
 1. Run `picks.py list`. When it is empty, say re-checks start from a saved pick, and stop.
    - When a brokerage is connected, compare the list with today's holdings (portfolio-analysis's `brief.py --no-headlines` when there is no read from today). Name held single stocks that are not saved picks, and offer to save the ones with a published deep page.
-   - When the person names a pick that is not saved and its deep page was published, read the page with the Artifact tool and save its HTML to `DIR/deep-SYM.html`.
+   - When the person names a pick that is not saved and its deep page was published, copy its HTML to `DIR/deep-SYM.html` from the page file, or read it with the Artifact tool when it went out as an artifact.
    - Then run `picks.py save-deep SYM --page DIR/deep-SYM.html --source <link>`, with `--added-price` from their cost when they hold it. Say in one line what the save did on the watchlist: the two alert levels from `watchlist_rules`, or the `watchlist_kept` or `watchlist_error` message.
 2. Without a named pick, run `picks.py due` and re-check the due ones. Re-check every pick when the person asks for all of them.
 3. For each pick, run `picks.py check SYM`.
@@ -471,7 +471,6 @@ The scripts do the fetching and the file assembly. Do not write `macro.md`, `poo
 2. Its flags, then the caveats: it is one period, companies delisted since are missing, and past value is approximated.
 
 ## Rules
-
 - Every number comes from the script. Say the limits in Background when they bear on a result.
 - A ranking that did not predict anything in the look-back is a reason to treat rank as a starting order, not a signal.
 - In the deep picker, industry verdicts and candidate scores are judgement backed by dated evidence. They are not forecasts.
@@ -480,6 +479,7 @@ The scripts do the fetching and the file assembly. Do not write `macro.md`, `poo
 - A price level states where the price sits against the valuation. Name the threshold and leave the decision to the person.
 - A re-check status describes the valuation, not the holding. `outside` or `rerun_deep` says the scenarios need redoing; it is never a signal to buy or sell.
 - In a re-check, evidence without a dated source changes nothing.
+- **Show the page.** Run `${CLAUDE_PLUGIN_ROOT}/skills/get-started/scripts/live_server.py show --page NAME=PAGE.html --input NAME=RESULT.json` with the skill's Python, plus `--live NAME=SYMS` when the step names symbols. RESULT.json is the file the render step read. On `url`, give `url.NAME` as the page link; skip the Artifact tool. On `static`, publish as the step says and say why.
 - **No Artifact tool.** When the session has no Artifact tool, still render the page and skip only the publish step. Then run `"${SNAPTRADE_PY:-python3}" "${CLAUDE_PLUGIN_ROOT}/skills/get-started/scripts/local_page.py" --in PAGE.html` on the rendered file. It saves a standalone copy and opens it in the browser.
 - After `local_page.py`, reply with the page format and give its `path` where the artifact link goes. Write the markdown fallback only when no page was rendered or `local_page.py` exits non-zero.
 - Never provide buy, sell, or hold recommendations. If a user asks whether they should buy, sell, or hold a security, state clearly that you cannot make investment recommendations, then present relevant analysis they can use to make their own decision.

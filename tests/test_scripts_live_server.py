@@ -44,8 +44,11 @@ def _brief(tmp_path, tag):
     return frag, inp
 
 
+_LOCAL = urllib.request.build_opener(urllib.request.ProxyHandler({}))  # 127.0.0.1 never goes through a proxy
+
+
 def _get(url):
-    with urllib.request.urlopen(url, timeout=5) as r:
+    with _LOCAL.open(url, timeout=5) as r:
         return r.read().decode()
 
 
@@ -171,17 +174,6 @@ def test_stop_leaves_a_foreign_process_alone(env, mod, capsys) -> None:
         proc.wait()
 
 
-def test_ensure_after_8pm_is_live_off(env, mod, capsys, monkeypatch) -> None:
-    from datetime import datetime
-    from zoneinfo import ZoneInfo
-
-    monkeypatch.setattr(mod, "_now", lambda: datetime(2026, 12, 15, 21, 30, tzinfo=ZoneInfo("America/New_York")))
-    f, i = _brief(env, "late")
-    rc, out = run_json(mod, ["ensure", "--page", f"brief={f}", "--brief-input", str(i), "--no-open"], capsys)
-    assert rc == 0 and out == {"live_off": True, "until": "2026-12-16T04:00:00-05:00"}
-    assert not (env / "data" / "live" / "server.json").exists()
-
-
 def test_register_unreachable_exits_5(env, mod, capsys, monkeypatch) -> None:
     import urllib.error
 
@@ -189,7 +181,7 @@ def test_register_unreachable_exits_5(env, mod, capsys, monkeypatch) -> None:
         raise urllib.error.URLError("connection refused")
 
     monkeypatch.setattr(mod, "_running", lambda: {"pid": 1, "port": 1, "token": "t", "code": mod._code_digest()})
-    monkeypatch.setattr(mod.urllib.request, "urlopen", boom)
+    monkeypatch.setattr(mod, "_open", boom)
     f, i = _brief(env, "u")
     rc, out = run_json(mod, ["ensure", "--page", f"brief={f}", "--brief-input", str(i), "--no-open"], capsys)
     assert rc == 5 and out["code"] == "SERVER_UNREACHABLE"
@@ -201,7 +193,7 @@ def test_second_ensure_with_open_tab_does_not_open_another(env, mod, capsys, mon
     f1, i1 = _brief(env, "one")
     rc, first = run_json(mod, ["ensure", "--page", f"brief={f1}", "--brief-input", str(i1)], capsys)
     assert rc == 0 and opened == [first["url"]["brief"]]
-    stream = urllib.request.urlopen(first["url"]["brief"].rsplit("/", 1)[0] + "/stream?page=brief", timeout=5)
+    stream = _LOCAL.open(first["url"]["brief"].rsplit("/", 1)[0] + "/stream?page=brief", timeout=5)
     try:
         # the response headers arrive only after the server has subscribed the stream
         f2, i2 = _brief(env, "two")
@@ -233,3 +225,110 @@ def test_ensure_sends_the_session_fields(env, mod, capsys, monkeypatch) -> None:
     monkeypatch.delenv("CLAUDE_CODE_SESSION_ID")
     rc, _ = run_json(mod, ["ensure", "--page", f"brief={f}", "--brief-input", str(i), "--no-open"], capsys)
     assert rc == 0 and "session_id" not in sent[1]
+
+
+def test_ensure_ignores_a_configured_proxy(env, mod, capsys, monkeypatch) -> None:
+    """macOS hands urllib the system proxy; calls to the local server must not go through one."""
+    for k in ("http_proxy", "HTTP_PROXY"):
+        monkeypatch.setenv(k, "http://127.0.0.1:9")
+    for k in ("no_proxy", "NO_PROXY"):
+        monkeypatch.delenv(k, raising=False)
+    monkeypatch.setattr(urllib.request, "_opener", None)  # urlopen caches the proxies it saw first
+    f, i = _brief(env, "proxy")
+    rc, out = run_json(mod, ["ensure", "--page", f"brief={f}", "--brief-input", str(i), "--no-open"], capsys)
+    assert rc == 0 and out["started"] is True
+
+
+def test_ours_reads_a_long_command_line(mod) -> None:
+    """Linux ps cuts a piped command line at 80 columns unless asked for full width."""
+    proc = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)", "x" * 120, "live_server.py", "serve"])
+    try:
+        assert mod._ours(proc.pid)
+    finally:
+        proc.kill()
+        proc.wait()
+
+
+# any page, and show ----------------------------------------------------------------------------------
+def _generic(tmp_path, name):
+    frag = tmp_path / f"{name}.html"
+    frag.write_text(f"<main>{name} page</main>")
+    inp = tmp_path / f"{name}.json"
+    inp.write_text(json.dumps({"symbol": "AAPL"}))
+    return frag, inp
+
+
+def test_ensure_generic_page(env, mod, capsys) -> None:
+    f, i = _generic(env, "valuation-aapl")
+    rc, out = run_json(mod, ["ensure", "--page", f"valuation-aapl={f}", "--input", f"valuation-aapl={i}",
+                             "--live", "valuation-aapl=AAPL,MSFT", "--no-open"], capsys)
+    assert rc == 0 and "valuation-aapl page" in _get(out["url"]["valuation-aapl"])
+    f2, _ = _generic(env, "retirement")
+    rc, out = run_json(mod, ["ensure", "--page", f"retirement={f2}", "--no-open"], capsys)
+    assert rc == 0 and "retirement page" in _get(out["url"]["retirement"])
+
+
+def test_page_names_are_slugged_and_keyed_as_given(env, mod, capsys) -> None:
+    """The skills name pages after tickers and managers (valuation-AAPL, holdings-Berkshire Hathaway); show slugs them."""
+    f, _ = _generic(env, "x")
+    for name, slug in (("valuation-AAPL", "valuation-aapl"), ("deep-BRK.B", "deep-brk-b"), ("holdings-Berkshire Hathaway", "holdings-berkshire-hathaway"),
+                       ("stream", "stream-page"), ("9lives", "p-9lives"), ("a" * 40, "a" * 32)):
+        rc, out = run_json(mod, ["ensure", "--page", f"{name}={f}", "--no-open"], capsys)
+        assert rc == 0 and out["url"][name].endswith("/" + slug), (name, out)
+    rc, _ = run_json(mod, ["ensure", "--page", f"!!!={f}", "--no-open"], capsys)
+    assert rc == 2
+    rc, _ = run_json(mod, ["ensure", "--page", f"x={f}", "--input", "y=/nope", "--no-open"], capsys)
+    assert rc == 2
+
+
+def test_live_symbols_that_cannot_tick_are_dropped_not_fatal(env, mod, capsys) -> None:
+    f, _ = _generic(env, "x")
+    rc, out = run_json(mod, ["show", "--page", f"x={f}", "--live", "x=", "--no-open"], capsys)   # a renderer's empty "live"
+    assert rc == 0 and "url" in out and "not_live" not in out
+    many = ",".join(f"S{i}" for i in range(60))
+    rc, out = run_json(mod, ["show", "--page", f"x={f}", "--live", f"x=aapl,bad symbol!,{many}", "--no-open"], capsys)
+    assert rc == 0 and "url" in out
+    assert out["not_live"][0] == "bad symbol!" and len(out["not_live"]) == 12   # the bad one, and S49-S59 past the cap of 50
+
+
+def test_show_falls_back_when_the_server_refuses(env, mod, capsys, monkeypatch) -> None:
+    from second_opinion.errors import InvalidInput
+
+    def refuse(st, body):
+        raise InvalidInput(f"the server refused page {body['name']}: no")
+
+    monkeypatch.setattr(mod, "_post_register", refuse)
+    f, _ = _generic(env, "spending")
+    rc, out = run_json(mod, ["show", "--page", f"spending={f}", "--no-open"], capsys)
+    assert rc == 0 and out["static"] is True and "refused" in out["why"]
+
+
+def test_show_static_mode(env, mod, capsys) -> None:
+    from second_opinion import settings
+    settings.set_value("pages.mode", "static")
+    f, i = _generic(env, "trading-aapl")
+    rc, out = run_json(mod, ["show", "--page", f"trading-aapl={f}", "--input", f"trading-aapl={i}", "--no-open"], capsys)
+    assert rc == 0 and out == {"static": True, "why": "pages.mode is static"}
+    assert not (env / "data" / "live" / "server.json").exists()
+
+
+def test_show_live(env, mod, capsys) -> None:
+    f, i = _generic(env, "trading-aapl")
+    rc, out = run_json(mod, ["show", "--page", f"trading-aapl={f}", "--input", f"trading-aapl={i}",
+                             "--live", "trading-aapl=AAPL", "--no-open"], capsys)
+    assert rc == 0 and "trading-aapl page" in _get(out["url"]["trading-aapl"])
+
+
+def test_show_falls_back_on_failure(env, mod, capsys, monkeypatch) -> None:
+    from second_opinion.errors import ApiError
+
+    def boom():
+        raise ApiError("the live server did not start within 5 s", code="SERVER_START_FAILED", exit_code=5)
+
+    monkeypatch.setattr(mod, "_running", lambda: None)
+    monkeypatch.setattr(mod, "_start", boom)
+    f, _ = _generic(env, "spending")
+    rc, out = run_json(mod, ["show", "--page", f"spending={f}", "--no-open"], capsys)
+    assert rc == 0 and out == {"static": True, "why": "the live server did not start within 5 s"}
+    rc, _ = run_json(mod, ["show", "--page", "Bad Name=x", "--no-open"], capsys)
+    assert rc == 2

@@ -85,7 +85,7 @@ A call with no question (the skill invoked on its own) runs **The user asks for 
    4. Record the source.
    5. If nothing relevant is found, write "no public catalyst found". Do not invent one.
 4. Run `render.py --in DIR/trade-review.json --out DIR/trade-review.html`.
-5. Publish the HTML with the Artifact tool: icon `review`, description "Trade review as of DATE". On later runs republish the same file path so the link stays stable.
+5. Show the page by the "Show the page" rule as `trade-review`; on `static`, publish the HTML with the Artifact tool: icon `review`, description "Trade review as of DATE". On later runs republish the same file path so the link stays stable.
 6. Reply with the published-page format below.
 7. If the Artifact tool is not available in the session, follow the "No Artifact tool" rule: save the page with `local_page.py` and reply with the page format. The markdown fallback is the last resort.
 8. If the user then asks what to do next with an open lot, finish the review first, then hand off to portfolio-analysis or valuation.
@@ -107,8 +107,8 @@ Run this only when the person asks for a deep review by name. When they ask whic
 8. Dispatch the Pattern reader, then the Red team, with the output. Apply a change only where its sources hold up, and keep each rejected change in `notes` with the reason. A grade changes only by sending the corrected evidence to a new Blind grader, never by editing it in light of the result.
 9. Run `decisions.py` again. Write `page.json`: `as_of`, `headline`, `summary`, `review`, `missing_roles`, `notes`.
    - The headline says what the grades show against the results, in 25 words or fewer. The summary names the clearest case of luck or bad luck, and what the patterns can and cannot support.
-10. Run `render_decisions.py`. Publish the page with the Artifact tool: icon `review`, description "Decision review as of DATE". If the Artifact tool is not available in the session, follow the "No Artifact tool" rule: save the page with `local_page.py` and reply with the page format. The markdown fallback is the last resort.
-11. Run `decision_store.py save --in DIR/deep-trades/page.json --source <page link>`.
+10. Run `render_decisions.py`. Show the page by the "Show the page" rule as `decisions`; on `static`, publish it with the Artifact tool: icon `review`, description "Decision review as of DATE". If the Artifact tool is not available in the session, follow the "No Artifact tool" rule: save the page with `local_page.py` and reply with the page format. The markdown fallback is the last resort.
+11. Run `decision_store.py save --in DIR/deep-trades/page.json --source <page link>`. The saved link is the https artifact link: when the page was shown live, publish it with the Artifact tool as well, since a live link ends when the app stops.
 
 **The user asks to re-check a deep review**
 
@@ -187,6 +187,7 @@ Every news item, analyst action, data release, or calendar entry you present car
 5. Items appear newest first with the date inline, e.g. "(Sep 8, 2026, Reuters)".
 </research_dating>
 
+- **Show the page.** Run `${CLAUDE_PLUGIN_ROOT}/skills/get-started/scripts/live_server.py show --page NAME=PAGE.html --input NAME=RESULT.json` with the skill's Python, plus `--live NAME=SYMS` when the step names symbols. RESULT.json is the file the render step read. On `url`, give `url.NAME` as the page link; skip the Artifact tool. On `static`, publish as the step says and say why.
 - **No Artifact tool.** When the session has no Artifact tool, still render the page and skip only the publish step. Then run `"${SNAPTRADE_PY:-python3}" "${CLAUDE_PLUGIN_ROOT}/skills/get-started/scripts/local_page.py" --in PAGE.html` on the rendered file. It saves a standalone copy and opens it in the browser.
 - After `local_page.py`, reply with the page format and give its `path` where the artifact link goes. Write the markdown fallback only when no page was rendered or `local_page.py` exits non-zero.
 - Never provide buy, sell, or hold recommendations. If a user asks whether they should buy, sell, or hold a security, state clearly that you cannot make investment recommendations, then present relevant analysis they can use to make their own decision.

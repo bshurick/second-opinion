@@ -499,3 +499,11 @@ def test_unset_employer_vest_candidate_is_not_a_pick_in_the_global_plan(sdk, cap
     assert rc == 0, out
     assert next(r for r in out["allocation"] if r["key"] == "PICKS")["value"] == 0.0
     assert any(f["code"] == "STANDING_DEFAULT" and "ZZZ" in f["message"] for f in out["flags"])
+
+
+def test_plan_prints_each_holding_for_the_live_page(sdk, capsys) -> None:
+    """The plan page ticks a group's value from these units; a group of several holdings needs them all."""
+    rc, out = run_json(load_script("portfolio-plan/scripts/global_plan.py"), ["--target", "VTI=0.6", "--target", "BND=0.3", "--target", "CASH=0.1"], capsys)
+    assert rc == 0, out
+    assert sorted((p["symbol"], p["account"]) for p in out["positions"]) == [("BND", "acc-2"), ("VTI", "acc-1")]
+    assert all(p["units"] > 0 and p["price"] > 0 for p in out["positions"])

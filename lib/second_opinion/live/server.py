@@ -13,7 +13,7 @@ import logging
 import queue
 import re
 import threading
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -51,12 +51,13 @@ _TAG = re.compile(r"<[^>]+>")
 class Page:
     name: str
     fragment_path: Path
-    kind: Literal["market", "brief"]
-    input_path: Path
+    kind: Literal["market", "brief", "page"]
+    input_path: Path | None  # None only for a "page" page with no data file
     built_at: datetime
     session_id: str | None = None  # the Claude Code session that built the page
     session_cwd: str | None = None  # that session's working directory
     claude_path: str | None = None  # the claude CLI that session ran
+    symbols: list[str] = field(default_factory=list)  # a "page" page's symbols to tick; market and brief derive theirs
 
 
 def card_titles(fragment: str) -> dict[str, str]:
@@ -102,13 +103,25 @@ def _unique(items) -> list[str]:
     return list(dict.fromkeys(s for s in items if s))
 
 
+KINDS = ("market", "brief", "page")
+_SYMBOL = re.compile(r"^[A-Za-z0-9^=._-]{1,15}$")
+MAX_SYMBOLS = 50
+GENERIC_RERUN = "the skill that built it"
+
+
 def _load(page: Page) -> _Entry:
-    if page.kind not in ("market", "brief"):
+    if page.kind not in KINDS:
         raise ValueError(f"unknown page kind: {page.kind!r}")
     if not _NAME.match(page.name) or page.name in _RESERVED:
         raise ValueError(f"bad page name: {page.name!r}")
     if page.built_at.tzinfo is None:
         raise ValueError("built_at must carry a time zone")
+    if page.kind == "page":
+        bad = [s for s in page.symbols if not isinstance(s, str) or not _SYMBOL.match(s)]
+        if bad or len(page.symbols) > MAX_SYMBOLS:
+            raise ValueError(f"symbols must be up to {MAX_SYMBOLS} ticker strings, got {bad or len(page.symbols)}")
+        # a generic page's input is read only by chat, as text: it need not be JSON
+        return _Entry(page, {}, _unique(page.symbols), {})
     data = json.loads(Path(page.input_path).read_text(encoding="utf-8"))
     if page.kind == "brief":
         return _Entry(page, data, derive.brief_symbols(data), {})
@@ -247,7 +260,9 @@ class LiveApp:
         for e in entries:
             page_q = {s: cache[s] for s in e.symbols if s in cache}
             try:
-                if e.page.kind == "brief":
+                if e.page.kind == "page":
+                    derived = {"quotes": page_q}
+                elif e.page.kind == "brief":
                     derived = derive.brief_derived(e.data, page_q)
                 else:
                     derived = derive.market_derived(e.data, e.base, page_q)
@@ -289,6 +304,11 @@ class LiveApp:
             entry = self._pages.get(name)
             if entry is None:
                 return None
+            if entry.page.kind == "page" and not entry.symbols:   # nothing live: the page is served for its chat
+                q: queue.Queue = queue.Queue()
+                self._subs.setdefault(name, set()).add(q)
+                return q, {"t": now.isoformat(timespec="seconds"), "phase": clock.phase(now), "static": True,
+                           "frozen": False, "source": "delayed", "quotes": {}, "derived": {}}
             if self._frozen(entry.page, clock.session_date(now)):
                 first = {"t": now.isoformat(timespec="seconds"), "phase": "off", "frozen": True,
                          "source": "delayed", "quotes": {}, "derived": {}}
@@ -322,8 +342,6 @@ class LiveApp:
     def should_stop(self) -> bool:
         now = self.now()
         ph = clock.phase(now)
-        if ph == "stop":
-            return True
         with self._lock:
             if ph == "session" or self._subs:
                 self._idle_since = now
@@ -361,7 +379,7 @@ class LiveApp:
             return _Server((HOST, 0), handler)
 
     def run(self, server: ThreadingHTTPServer) -> None:
-        """Serve with the poller until ``should_stop`` (20:00-04:00 New York, or idle off-session)."""
+        """Serve with the poller until ``should_stop`` (30 idle minutes outside the session, overnight included)."""
         poller = threading.Thread(target=self._poll_loop, args=(server,), name="live-poller", daemon=True)
         poller.start()
         try:
@@ -370,6 +388,29 @@ class LiveApp:
             self.close()
             poller.join()
             server.server_close()
+
+
+def _named_page(body: dict) -> Page:
+    """A market or brief page from a register body."""
+    fragment, inp = Path(body["fragment_path"]), Path(body["input_path"])
+    if not fragment.is_file() or not inp.is_file():
+        raise ValueError("paths must be existing files")
+    if body.get("built_at"):
+        return Page(body["name"], fragment, body["kind"], inp, _parse_time(body["built_at"]))
+    return page_from_input(body["name"], body["kind"], fragment, inp)
+
+
+def _generic_page(body: dict, now: datetime) -> Page:
+    """A "page" page from a register body: optional input_path and symbols; built_at defaults to now."""
+    fragment = Path(body["fragment_path"])
+    inp = Path(body["input_path"]) if body.get("input_path") else None
+    if not fragment.is_file() or (inp is not None and not inp.is_file()):
+        raise ValueError("paths must be existing files")
+    symbols = body.get("symbols") or []
+    if not isinstance(symbols, list):
+        raise ValueError("symbols must be a list")
+    built = _parse_time(body["built_at"]) if body.get("built_at") else now
+    return Page(body["name"], fragment, "page", inp, built, symbols=list(symbols))
 
 
 class _Server(ThreadingHTTPServer):
@@ -430,10 +471,12 @@ def _handler(app: LiveApp):
             except OSError:
                 return self._not_found()
             holdings = entry.data.get("built_at") if p.kind == "brief" else None
+            generic = p.kind == "page"
             doc = page_mod.live_document(
                 fragment, stream_url=f"/{app.token}/stream?page={p.name}",
                 built_at=p.built_at.isoformat(), holdings_as_of=holdings, every=SESSION_EVERY,
                 chat_url=f"/{app.token}/chat?page={p.name}",
+                arrange=not generic, rerun=GENERIC_RERUN if generic else None,
             )
             self._send(200, doc, "text/html; charset=utf-8")
 
@@ -483,13 +526,10 @@ def _handler(app: LiveApp):
                 return self._send(413, "body too large")
             try:
                 body = json.loads(self.rfile.read(length) or b"{}")
-                fragment, inp = Path(body["fragment_path"]), Path(body["input_path"])
-                if not fragment.is_file() or not inp.is_file():
-                    raise ValueError("paths must be existing files")
-                if body.get("built_at"):
-                    pg = Page(body["name"], fragment, body["kind"], inp, _parse_time(body["built_at"]))
+                if body.get("kind") == "page":
+                    pg = _generic_page(body, app.now())
                 else:
-                    pg = page_from_input(body["name"], body["kind"], fragment, inp)
+                    pg = _named_page(body)
                 for key in ("session_id", "session_cwd", "claude_path"):
                     value = body.get(key)
                     if value is not None and not isinstance(value, str):
@@ -545,7 +585,7 @@ def _handler(app: LiveApp):
             page = ChatPage(
                 name=p.name, built_at=p.built_at.isoformat(), session_id=p.session_id,
                 session_cwd=p.session_cwd, claude_path=p.claude_path or "claude",
-                input_paths=[str(p.fragment_path), str(p.input_path)], card_titles=titles,
+                input_paths=[str(x) for x in (p.fragment_path, p.input_path) if x], card_titles=titles,
             )
             started = False
 

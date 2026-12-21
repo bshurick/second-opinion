@@ -265,7 +265,9 @@ details summary{cursor:pointer;color:var(--ink2);font-size:13px}
 .tour-card .x{position:absolute;top:6px;right:8px;font:inherit;background:none;border:0;color:var(--muted);font-size:20px;cursor:pointer;line-height:1}
 .tour-card .nav{display:flex;justify-content:space-between;align-items:center;margin-top:14px;gap:8px}
 .tour-on{outline:3px solid var(--s1);outline-offset:4px;border-radius:6px}
-.summary-card{border-left:3px solid var(--s1);margin-bottom:16px}
+.summary-card{margin-bottom:16px}
+/* the kind of card, on every page: blue for Claude's written reading, amber for headlines and news */
+.edge-analysis{box-shadow:inset 3px 0 0 var(--s1)}.edge-news{box-shadow:inset 3px 0 0 var(--warn)}
 .summary-card p{margin:0 0 8px;max-width:80ch;color:var(--ink2)}
 .summary-card .summary-head{font-size:16px;font-weight:600;line-height:1.3;color:var(--ink)}
 .summary-label{display:block;margin-bottom:2px;font-size:11px;font-weight:600;letter-spacing:.05em;text-transform:uppercase;color:var(--muted)}
@@ -571,16 +573,22 @@ const FA = (() => {
     const el = document.getElementById(a.dataset.summaryTarget); if (el && !el.hidden) el.scrollIntoView({behavior: 'smooth'}); };
   document.addEventListener('click', summaryJump); document.addEventListener('keydown', summaryJump);
   const overlayOpen = () => !!document.querySelector('.overlay');
-  return { S, money, moneyS, moneyC, niceTicks, tour, intro, pct, num, cls, esc, el, bars, donut, table, lines, heatmap, bindTip, tip, isNum, term, armTerms, explain, modal, overlayOpen, help, armHelp, flow, readGrid, glossary: G };
+  // a live page's latest price for a symbol, else the build-time figure: a static page, no quote yet, or no usable price
+  const livePrice = (sym, fallback) => { const q = ((window.DATA || {}).live_quotes || {})[sym];
+    return q && isNum(q.price) && q.price > 0 ? q.price : fallback; };
+  // a card's kind from its markup: data-edge="analysis" or "news"
+  const edges = root => (root || document).querySelectorAll('[data-edge]').forEach(n => {
+    n.classList.toggle('edge-analysis', n.dataset.edge === 'analysis'); n.classList.toggle('edge-news', n.dataset.edge === 'news'); });
+  return { S, livePrice, edges, money, moneyS, moneyC, niceTicks, tour, intro, pct, num, cls, esc, el, bars, donut, table, lines, heatmap, bindTip, tip, isNum, term, armTerms, explain, modal, overlayOpen, help, armHelp, flow, readGrid, glossary: G };
 })();
 // A page script registers its parts: PAGE.add({bind(), draw()}). bind() runs once (listeners on fixed
 // elements, controls); draw() rebuilds the part's cards from window.DATA and is safe to call again, which
 // the live layer does on every tick. render() ends the page script with PAGE.bind(); PAGE.draw();
 window.PAGE = window.PAGE || (() => { const parts = []; let bound = false;
   return {parts, add(part) { parts.push(part); return part; },
-    bind() { if (bound) return; bound = true; parts.forEach(p => { if (p.bind) p.bind(); }); },
+    bind() { if (bound) return; bound = true; FA.edges(document); parts.forEach(p => { if (p.bind) p.bind(); }); },
     // a redraw replaces glossary terms and h2 text: arm them again as the first load does
-    draw() { if (!parts.length) return; parts.forEach(p => { if (p.draw) p.draw(); }); FA.armTerms(document); FA.armHelp(document); }}; })();
+    draw() { if (!parts.length) return; parts.forEach(p => { if (p.draw) p.draw(); }); FA.armTerms(document); FA.armHelp(document); FA.edges(document); }}; })();
 """
 
 
@@ -714,7 +722,8 @@ LIVE_JS = r"""
       n.classList.toggle('stale', phase === 'session' && !!q && !!moved[s] && now - moved[s].at > 180 * 1000); }); };
   const flush = () => { const ev = pending; if (!ev) return; pending = null; quotes = ev.quotes || {};
     const D = window.DATA || {}, into = 'totals' in D ? D : D.indices, der = ev.derived || {};
-    if (into && typeof into === 'object') Object.keys(der).forEach(k => { into[k] = der[k]; });
+    if (der.quotes && typeof der.quotes === 'object') D.live_quotes = der.quotes;   // a generic page: raw quotes, its own draw() does the sums
+    else if (into && typeof into === 'object') Object.keys(der).forEach(k => { into[k] = der[k]; });
     const before = texts();
     try { PAGE.draw(); } catch (err) { console.error('live draw failed', err); }
     const seen = new Map();
@@ -724,7 +733,7 @@ LIVE_JS = r"""
       tween(n, old, cur); });
     marks(); stamp(); };
   const status = ev => {
-    if (ev.frozen) { say(''); banner.hidden = false; banner.textContent = `Built ${dm(C.built_at)}. Run the brief (or market analysis) to go live again.`; return; }
+    if (ev.frozen) { say(''); banner.hidden = false; banner.textContent = `Built ${dm(C.built_at)}. Run ${C.rerun || 'the brief (or market analysis)'} to go live again.`; return; }
     if (ev.phase === 'session') { if (!Object.keys(ev.quotes || {}).length) say('Delayed · no fresh quotes');
       else say(ev.source === 'live' ? 'Live' : 'Delayed', false,
         `Prices updated ${tms(ev.t)} (${ev.source === 'live' ? 'E*Trade real-time + Yahoo' : 'Yahoo'}, 1–15 min behind)`); }
@@ -749,8 +758,9 @@ LIVE_JS = r"""
         : 'Yahoo quotes run 1–15 minutes behind.') + ' Hover a price for its own time.'; });
     // during the session every card and top tile carries an edge: green when it moves with prices, grey when fixed
     // (the headline card keeps its own). A top tile is live when it holds a live price.
-    // Headlines take amber: what changed since the last brief, from the other skills.
-    document.querySelectorAll('.card:not(.summary-card), #tiles > .tile').forEach(n => {
+    // Headlines take amber: what changed since the last brief, from the other skills. A card that names its own kind
+    // (data-edge: analysis, news) keeps that edge at all times.
+    document.querySelectorAll('.card:not(.summary-card):not([data-edge]), #tiles > .tile').forEach(n => {
       const news = n.id === 'headlines-card', live = !news && (n.matches('[data-live-card]') || (n.matches('.tile') && !!n.querySelector('[data-live]')));
       n.classList.toggle('is-news', on && news); n.classList.toggle('is-live', on && live); n.classList.toggle('is-fixed', on && !live && !news); }); };
   // The walkthrough's steps for this layer: the status bar, and the kinds of card with a legend drawn in their own styles.
@@ -795,9 +805,10 @@ LIVE_JS = r"""
     wrappers.forEach(w => { if (!w.querySelector('.card')) w.remove(); }); };
   const apply = ev => { if (!ev || typeof ev !== 'object' || frozen) return;
     if (ev.reload) { location.reload(); return; }   // the page was rebuilt on the server
+    if (ev.static) { bar.hidden = true; return; }   // a page with nothing live: no bar, no edges, chat only
     if (ev.frozen) { frozen = true; pending = null; status(ev); stamp(); return; }
     phase = ev.phase === 'session' ? 'session' : 'off'; now = Date.parse(ev.t) || Date.now(); source = ev.source === 'live' ? 'live' : 'delayed';
-    if (!arranged) arrange();
+    if (!arranged && C.arrange !== false) arrange();
     if (phase === 'session') lastSession = ev.t;
     status(ev); stamp();
     pending = ev;   // the latest event wins while a chart or modal is open
@@ -809,7 +820,7 @@ LIVE_JS = r"""
     src.onopen = () => { fails = 0; };
     src.onmessage = m => { fails = 0; let ev; try { ev = JSON.parse(m.data); } catch (err) { return; } apply(ev); if (frozen) src.close(); };
     src.onerror = () => { fails += 1;
-      if (fails >= 3) { src.close(); say('Server stopped. Run the brief to restart.');
+      if (fails >= 3) { src.close(); say(`Server stopped. Run ${C.rerun || 'the brief'} to restart.`);
         window.LIVE_GONE = true; document.dispatchEvent(new Event('fa:server-gone')); return; }
       say('Disconnected, retrying');
       if (src.readyState === EventSource.CLOSED) setTimeout(connect, 3000); }; };
@@ -930,7 +941,7 @@ CHAT_JS = r"""
   const close = () => { panel.hidden = true; sync(); };
   const fail = status => ({409: 'A question is already running for this page. Wait for it, or press Stop.',
     413: 'That question is over 4,000 characters. Shorten it and ask again.',
-    403: 'The live server refused the question.', 404: 'The live server no longer has this page. Run the brief again.'})[status]
+    403: 'The live server refused the question.', 404: `The live server no longer has this page. Run ${C.rerun || 'the brief'} again.`})[status]
     || `The live server could not answer (HTTP ${status}).`;
   const send = async text => { text = (text || '').trim(); if (!text || busy || off) return;
     const fresh = !msgs.some(m => 'q' in m);   // a cleared or empty conversation starts a new chat session
@@ -1002,16 +1013,21 @@ CHAT_JS = r"""
 
 
 def live_document(fragment: str, *, stream_url: str, built_at: str, holdings_as_of: str | None, every: int = 15,
-                  chat_url: str | None = None) -> str:
+                  chat_url: str | None = None, arrange: bool = True, rerun: str | None = None) -> str:
     """``standalone(fragment)`` with the live layer: a status bar and ``LIVE_JS``, before ``</body>``.
 
     ``stream_url`` is the page's server-sent events stream; ``built_at`` and ``holdings_as_of`` are
     ISO times the bar and the headline card show in the viewer's time zone; ``every`` is the session poll in seconds,
     which the Live chips' hover text names. ``chat_url`` is the page's chat route; given, the page gains the chat bar
-    and panel (``CHAT_CSS``, ``CHAT_HTML``, ``CHAT_JS``).
+    and panel (``CHAT_CSS``, ``CHAT_HTML``, ``CHAT_JS``). ``arrange`` regroups the cards on the first event (the market
+    and brief layouts); ``rerun`` names what to run again in the frozen banner and the "server stopped" line.
     """
     doc = standalone(fragment)
     conf = {"stream_url": stream_url, "built_at": built_at, "holdings_as_of": holdings_as_of, "every": every}
+    if not arrange:
+        conf["arrange"] = False
+    if rerun:
+        conf["rerun"] = rerun
     if chat_url:
         conf["chat_url"] = chat_url
         conf["chat_names"] = CHAT_NAMED_CARDS

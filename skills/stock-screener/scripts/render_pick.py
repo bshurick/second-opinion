@@ -35,7 +35,8 @@ contrarian, neutral, unfavored; rows open to growth, sentiment and dated evidenc
 record's mechanical rank; a finalist shows its place as #N and each row shows why it was or was not
 chosen; rows open to the reasons), Flags. The order is never a sum of the scores: the record is the
 ranking that chose the finalists. Prints {"out", "title", "picks",
-"near_misses", "themes", "industries", "candidates", "flags"}. Exit 2 on a missing gate or selection record, a candidate the record does not hold, an included
+"near_misses", "themes", "industries", "candidates", "flags", "live"} ("live": the passing symbols, comma-separated,
+for the live app to tick). Exit 2 on a missing gate or selection record, a candidate the record does not hold, an included
 row with no candidate, an unknown industry
 verdict, a theme without a name or with an unknown crowding, a score outside 1-5, an evidence claim without a source or date, a picks entry that is
 not a passing gate result, a funnel entry without a numeric count, a page link that is not https,
@@ -82,16 +83,17 @@ BODY = """
 .lg.crowded{color:var(--warn)}.lg.overlooked{color:var(--s1)}.lg.mixed{color:var(--muted)}
 .row .sc{display:flex;gap:8px;font-size:12px;color:var(--muted);font-variant-numeric:tabular-nums}.row .sc b{color:var(--ink);min-width:20px;text-align:right}
 .row .rk{color:var(--muted);font-size:12px;font-variant-numeric:tabular-nums;min-width:22px}
+.pickc .wr{padding-left:10px}
 </style>
 <h1 id="h1">Deep picks</h1>
 <p class="sub" id="sub"></p>
 <div id="intro"></div>
-<section class="card" id="picks-card"><h2>Picks</h2><p class="sub">Finalists whose deep valuation shows no scenario losing money over five years and a central case that clears the hurdle.</p><div id="picks"></div></section>
-<section class="card" id="near-card"><h2>Near misses</h2><p class="sub">Finalists that were valued in depth but failed the downside gate, and why.</p><div id="near"></div></section>
+<section class="card" id="picks-card" data-live-card data-static="Returns"><h2>Picks</h2><p class="sub">Finalists whose deep valuation shows no scenario losing money over five years and a central case that clears the hurdle.</p><div id="picks"></div></section>
+<section class="card" id="near-card" data-static><h2>Near misses</h2><p class="sub">Finalists that were valued in depth but failed the downside gate, and why.</p><div id="near"></div></section>
 <section class="card" id="funnel-card"><h2>Funnel</h2><p class="sub">How many companies were left after each stage of the search.</p><div id="funnel"></div></section>
-<section class="card" id="theme-card" hidden><h2>Themes</h2><p class="sub">What the theme scout found poised for fast growth now, how crowded each theme already is, and the prospects it added to the pool.</p><div id="themes"></div></section>
-<section class="card" id="ind-card"><h2>Industry map</h2><p class="sub">Each industry the scan covered, grouped by its verdict, with its biggest companies, its prospects (chosen on trajectory, cash, price and coverage, not size) and the dated evidence behind the call.</p><div id="ind"></div></section>
-<section class="card" id="cand-card"><h2>Candidates</h2><p class="sub">Every company in the merged pool, scored 1 to 5 on business quality (Q), direction (D), industry tailwind (T) and price against value (V), in the order the selection recorded.</p><div id="cand"></div></section>
+<section class="card" id="theme-card" data-edge="analysis" hidden><h2>Themes</h2><p class="sub">What the theme scout found poised for fast growth now, how crowded each theme already is, and the prospects it added to the pool.</p><div id="themes"></div></section>
+<section class="card" id="ind-card" data-edge="analysis"><h2>Industry map</h2><p class="sub">Each industry the scan covered, grouped by its verdict, with its biggest companies, its prospects (chosen on trajectory, cash, price and coverage, not size) and the dated evidence behind the call.</p><div id="ind"></div></section>
+<section class="card" id="cand-card" data-edge="analysis"><h2>Candidates</h2><p class="sub">Every company in the merged pool, scored 1 to 5 on business quality (Q), direction (D), industry tailwind (T) and price against value (V), in the order the selection recorded.</p><div id="cand"></div></section>
 <section data-help="none"><h2>Flags</h2>""" + page.FLAGS_INTRO + """<ul class="flags" id="flags"></ul></section>
 <p class="note">Industry verdicts and candidate scores are judgement backed by dated evidence, not forecasts. A pick passed a downside test on stated assumptions; it is not a recommendation. General information at the stated assumptions, not financial, tax, or legal advice.</p>
 """
@@ -106,18 +108,27 @@ SCRIPT = r"""
   g('sub').textContent = growth ? `As of ${D.as_of} · growth · best case at least ${mu}x`
     : `As of ${D.as_of}${D.profile ? ' · ' + D.profile : ''} · hurdle ${F.pct(G.hurdle, 1)} · floor ${F.pct(G.floor, 1)}`;
   F.intro(g('intro'), {lead: growth ? `${passes.length} of ${G.results.length} finalists passed the growth gate: a best case worth at least ${mu}x the price over five years and a central case above today’s price. The worst case is shown and was not a test.`
-    : `${passes.length} of ${G.results.length} finalists passed the downside gate: no scenario loses money over five years, and the central case earns at least ${F.pct(G.hurdle, 1)} a year at today’s price.`});
-  if (growth) g('picks-card').querySelector('.sub').textContent = `Finalists whose deep valuation shows a best case worth at least ${mu}x today’s price over five years and a central case above the price.`;
+    : `${passes.length} of ${G.results.length} finalists passed the downside gate: no scenario loses money over five years, and the central case earns at least ${F.pct(G.hurdle, 1)} a year at the price when the gate ran.`});
+  if (growth) g('picks-card').querySelector('.sub').textContent = `Finalists whose deep valuation shows a best case worth at least ${mu}x the price over five years and a central case above the price.`;
 
-  g('picks').innerHTML = passes.length ? passes.map(r => { const p = (D.picks || {})[r.symbol] || {};
-    const head = growth && r.best ? `<b>Best case ${F.isNum(r.best_multiple) ? r.best_multiple + 'x' : '—'} (${esc(r.best.name)}, ${pct(r.best.irr)} a year) · central value ${money(r.central.value_per_share)} vs price ${money(r.price)}</b><br>`
-      : `<b>Central value ${money(r.central.value_per_share)} vs price ${money(r.price)} · ${pct(r.central.irr)} a year</b><br>`;
+  const GAPHELP = ' The gap to central value is the central value over the price, less one; on the live page the price and the gap follow the quote, while the returns stay at the price when the gate ran.';
+  // the price-led part: each pick's price and its gap to the central value follow the tick (FA.livePrice);
+  // the returns, the gate's verdict and the write-ups stay as built. Drawn again on every tick.
+  const drawPicks = () => { g('picks').innerHTML = passes.length ? passes.map(r => { const p = (D.picks || {})[r.symbol] || {};
+    const price = F.livePrice(r.symbol, r.price), moved = price !== r.price, cv = r.central.value_per_share;
+    const gap = F.isNum(cv) && F.isNum(price) && price > 0 ? cv / price - 1 : null;
+    const priceCell = `<span data-live="${esc(r.symbol)}" data-field="price">${money(price)}</span>`;
+    const gapCell = ` · gap to central value <span data-live="${esc(r.symbol)}" data-field="gap">${pct(gap)}</span>`;
+    const from = moved ? ` from ${money(r.price)}` : '';
+    const head = growth && r.best ? `<b>Best case ${F.isNum(r.best_multiple) ? r.best_multiple + 'x' : '—'} (${esc(r.best.name)}, ${pct(r.best.irr)} a year${from}) · central value ${money(cv)} vs price ${priceCell}${gapCell}</b><br>`
+      : `<b>Central value ${money(cv)} vs price ${priceCell} · ${pct(r.central.irr)} a year${from}${gapCell}</b><br>`;
     return `<div class="pickc"><h3>${esc(r.symbol)}</h3><div class="r">${head}${esc(r.central.name)} case${growth ? ` ${pct(r.central.irr)} a year` : ''} · worst ${esc(r.worst.name)} ${pct(r.worst.irr)}${growth ? ' (not gated)' : ''}${r.stress ? ` · stress test ${esc(r.stress.name)} ${pct(r.stress.irr)} (not gated)` : ''}${r.value_range ? ` · value ${money(r.value_range[0])} – ${money(r.value_range[1])}` : ''}</div>
-      ${p.thesis ? `<div class="t">${esc(p.thesis)}</div>` : ''}${p.bad_pick ? `<div class="b"><b>What would make this a bad pick:</b> ${esc(p.bad_pick)}</div>` : ''}
+      ${p.thesis || p.bad_pick ? `<div class="wr" data-edge="analysis">${p.thesis ? `<div class="t">${esc(p.thesis)}</div>` : ''}${p.bad_pick ? `<div class="b"><b>What would make this a bad pick:</b> ${esc(p.bad_pick)}</div>` : ''}</div>` : ''}
       ${r.verdict === 'pass_flagged' ? `<div class="w">${esc(r.reasons[r.reasons.length - 1])}</div>` : ''}
       ${r.page ? `<div class="b" style="margin-top:6px"><a href="${esc(r.page)}" target="_blank" rel="noopener">Deep valuation →</a></div>` : ''}</div>`; }).join('')
-    : '<p><b>No finalist passed the downside gate.</b> The near misses below show which test each failed.</p>';
-  F.help(g('picks-card'), {lead: growth ? 'The central case is the first scenario of the deep valuation; the scenarios are not averaged. A growth pick is a finalist whose deep valuation passed two tests at today’s price: the best scenario earns enough a year to multiply the money by the minimum upside over five years, and the central scenario is worth more than the price. The worst case is shown for information and was not a test. A warning line means every scenario sits above the price, which can mean a downside case is missing.' : 'The central case is the first scenario of the deep valuation; the scenarios are not averaged. A pick is a finalist whose deep valuation passed two tests at today’s price: no scenario loses money over five years, dividends included, and the central scenario earns at least the hurdle. A warning line means every scenario sits above the price, which can mean a downside case is missing.'});
+    : '<p><b>No finalist passed the downside gate.</b> The near misses below show which test each failed.</p>'; };
+  PAGE.add({draw: drawPicks});
+  F.help(g('picks-card'), {lead: growth ? 'The central case is the first scenario of the deep valuation; the scenarios are not averaged. A growth pick is a finalist whose deep valuation passed two tests at the price when the gate ran: the best scenario earns enough a year to multiply the money by the minimum upside over five years, and the central scenario is worth more than the price. The worst case is shown for information and was not a test. A warning line means every scenario sits above the price, which can mean a downside case is missing.' + GAPHELP : 'The central case is the first scenario of the deep valuation; the scenarios are not averaged. A pick is a finalist whose deep valuation passed two tests at the price when the gate ran: no scenario loses money over five years, dividends included, and the central scenario earns at least the hurdle. A warning line means every scenario sits above the price, which can mean a downside case is missing.' + GAPHELP});
 
   g('near').innerHTML = fails.length ? fails.map(r => `<details class="row"><summary><span class="n">${esc(r.symbol)}</span><span class="m">${growth && r.best ? `best ${F.isNum(r.best_multiple) ? r.best_multiple + 'x' : '—'} · ` : ''}central ${money(r.central.value_per_share)} · ${pct(r.central.irr)} a year · worst ${r.worst ? pct(r.worst.irr) : '—'}${r.stress ? ` · stress ${pct(r.stress.irr)}` : ''}</span></summary>
       <ul>${r.reasons.map(x => `<li>${esc(x)}</li>`).join('')}</ul>${r.page ? `<div class="d"><a href="${esc(r.page)}" target="_blank" rel="noopener">Deep valuation →</a></div>` : ''}</details>`).join('')
@@ -276,7 +287,8 @@ def build(data: dict) -> tuple[str, str, dict]:
     info = {"title": title, "picks": [r["symbol"] for r in res if r["verdict"] != "fail"],
             "near_misses": [r["symbol"] for r in res if r["verdict"] == "fail"],
             "themes": len(data.get("themes") or []), "industries": len(data.get("industries") or []), "candidates": len(data.get("candidates") or []),
-            "flags": len(data.get("missing_roles") or []) + len(data.get("notes") or [])}
+            "flags": len(data.get("missing_roles") or []) + len(data.get("notes") or []),
+            "live": ",".join(r["symbol"] for r in res if r["verdict"] != "fail" and r.get("symbol"))}
     return title, markup, info
 
 

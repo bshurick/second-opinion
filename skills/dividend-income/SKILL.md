@@ -78,7 +78,7 @@ A call with no question (the skill invoked on its own) runs the steps below with
 3. If the run exits non-zero, follow the exit code table and stop.
 4. Deliver the page:
    1. Run `render.py --in DIR/dividend-income.json --out DIR/dividend-income.html`.
-   2. Publish the HTML with the Artifact tool: icon income, description "Dividend income as of DATE".
+   2. Show the page by the "Show the page" rule as `dividends`; on `static`, publish the HTML with the Artifact tool: icon income, description "Dividend income as of DATE".
    3. On later runs republish the same file path, so the link stays stable.
    4. Reply with the page reply format below.
 5. If the Artifact tool is not available in the session, follow the "No Artifact tool" rule: save the page with `local_page.py` and reply with the page format. The markdown fallback is the last resort.
@@ -135,6 +135,7 @@ One line: Projected annual income `totals.annual_income` · Portfolio yield `tot
 - When the user asks, say whether a number is forward or trailing.
 - Present spending coverage as arithmetic on the report's own figures, never as advice on how to close the gap.
 - Say nothing about yield on cost versus current yield unless asked.
+- **Show the page.** Run `${CLAUDE_PLUGIN_ROOT}/skills/get-started/scripts/live_server.py show --page NAME=PAGE.html --input NAME=RESULT.json` with the skill's Python, plus `--live NAME=SYMS` when the step names symbols. RESULT.json is the file the render step read. On `url`, give `url.NAME` as the page link; skip the Artifact tool. On `static`, publish as the step says and say why.
 - **No Artifact tool.** When the session has no Artifact tool, still render the page and skip only the publish step. Then run `"${SNAPTRADE_PY:-python3}" "${CLAUDE_PLUGIN_ROOT}/skills/get-started/scripts/local_page.py" --in PAGE.html` on the rendered file. It saves a standalone copy and opens it in the browser.
 - After `local_page.py`, reply with the page format and give its `path` where the artifact link goes. Write the markdown fallback only when no page was rendered or `local_page.py` exits non-zero.
 - Never provide buy, sell, or hold recommendations. If a user asks whether they should buy, sell, or hold a security, state clearly that you cannot make investment recommendations, then present relevant analysis they can use to make their own decision.

@@ -256,7 +256,7 @@ def card_html(summary: dict | None) -> str:
             '<p class="sc-note" id="sc-note"></p></figure></div>'
         )
     order = f' data-order="{html.escape(" ".join(summary["order"]), quote=True)}"' if summary.get("order") else ""
-    return f'<section class="card summary-card" data-help="none" id="summary-card"{order}>{text}</section>'
+    return f'<section class="card summary-card" data-edge="analysis" data-help="none" id="summary-card"{order}>{text}</section>'
 
 
 

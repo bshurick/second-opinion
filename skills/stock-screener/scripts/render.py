@@ -5,12 +5,13 @@ Turns a ``screen.py`` result (a file, or stdin when ``--in`` is omitted) into on
 HTML page for the Artifact tool: a one-line intro with a "How to read this page" walkthrough, stat
 tiles (companies screened, passed the business tests, priced, survivors), the funnel as bars --
 how many companies were left after each test, in plain words with its threshold -- the survivors as
-a sortable table (revenue, three-year and latest-quarter growth, the growth the screen expects, cash
+a sortable table (price, revenue, three-year and latest-quarter growth, the growth the screen expects, cash
 margin after stock pay, return on capital, market value, the growth the price implies and the gap,
 cash yield, P/E, payout yield, the Piotroski score, 12-month price change, per-company flags, and a
 mark on companies already held), the near
 misses with the one test each failed, the criteria, and the flags. Prints
-``{"out", "title", "survivors", "universe"}``; exit 2 when the input is not a screen result.
+``{"out", "title", "survivors", "universe", "live"}`` ("live": the priced survivors' tickers, comma-separated, for
+the live app to tick its price column); exit 2 when the input is not a screen result.
 
 The page is a fragment (no html/head/body tags): the Artifact host wraps it. Nothing is fetched at
 runtime. Every figure is the script's; the page formats and sorts.
@@ -33,11 +34,11 @@ BODY = """
 <div id="explain"></div>
 <div class="tiles" id="tiles"></div>
 <section class="card" id="funnel-card"><h2>How the market narrowed</h2><p class="sub">Companies left after each test, in the order applied.</p><div id="funnel"></div></section>
-<section class="card" id="surv-card"><h2 id="surv-h">Survivors</h2><p class="sub" id="surv-sub"></p><div class="controls"><input id="q" placeholder="Search ticker or name"></div><div class="twrap" id="surv"></div></section>
+<section class="card" id="surv-card" data-live-card data-static="Ratios"><h2 id="surv-h">Survivors</h2><p class="sub" id="surv-sub"></p><div class="controls"><input id="q" placeholder="Search ticker or name"></div><div class="twrap" id="surv"></div></section>
 <section class="card" id="near-card" hidden><h2>Near misses</h2><p class="sub">Passed every business test but one. Worth a look if that one test matters less to you.</p><div class="twrap" id="near"></div></section>
 <section class="card" id="crit-card"><h2>Criteria</h2><p class="sub">The tests and thresholds used for this run.</p><div id="crit" class="legend"></div></section>
 <section data-help="none"><h2>Flags</h2>""" + page.FLAGS_INTRO + """<ul class="flags" id="flags"></ul></section>
-<p class="note">Figures come from each company's SEC XBRL filings, computed one uniform way; companies' own reported or adjusted figures can differ. Prices are delayed Yahoo quotes. "Price implies" is the flat ten-year free-cash-flow growth (after stock pay unless stated) that makes a discounted-cash-flow value equal today's enterprise value; it is arithmetic on today's price, not a forecast. The cash figure behind it is the lower of last year's and the four-year average margin applied to last year's revenue. "Expected" growth starts from the lower of the three-year rate and recent growth and fades to 3% over ten years. A screen is a starting list for research, not a view on any security. General information, not financial, tax, or legal advice.</p>
+<p class="note">Figures come from each company's SEC XBRL filings, computed one uniform way; companies' own reported or adjusted figures can differ. Prices are delayed Yahoo quotes. "Price implies" is the flat ten-year free-cash-flow growth (after stock pay unless stated) that makes a discounted-cash-flow value equal today's enterprise value; it is arithmetic on the price when the screen ran, not a forecast. The cash figure behind it is the lower of last year's and the four-year average margin applied to last year's revenue. "Expected" growth starts from the lower of the three-year rate and recent growth and fades to 3% over ten years. A screen is a starting list for research, not a view on any security. General information, not financial, tax, or legal advice.</p>
 """
 
 SCRIPT = r"""
@@ -89,7 +90,9 @@ SCRIPT = r"""
     PROFIT_ABOVE_OPERATING_PROFIT: 'profit above operating profit', CAPEX_NOT_REPORTED: 'no capital-spending figure', LATEST_QUARTER_NOT_REPORTED: 'no latest quarter',
     ACQUISITIVE: 'growth partly bought', PRICE_FALLING: 'price falling', MISSCALED: 'a figure was mis-scaled',
     LARGE_MINORITY_INTEREST: 'large minority interest', CORPORATE_ACTION: 'split or spin-off since last filing'};
-  const rows = S.map(s => ({ticker: s.ticker, name: s.name, held: s.held, ...s.metrics, flags: (s.flags || []).map(f => FLAG[f] || f).join(', '), nr: (s.not_reported || []).length}));
+  // build_price is the screen's quote; price follows the live tick (FA.livePrice) and is the only figure that moves
+  const rows = S.map(s => ({ticker: s.ticker, name: s.name, held: s.held, ...s.metrics, build_price: (s.metrics || {}).price, flags: (s.flags || []).map(f => FLAG[f] || f).join(', '), nr: (s.not_reported || []).length}));
+  const priced = rows.some(r => F.isNum(r.build_price));
   // Each ranking shows the columns that explain it; the rest stay in the data for a custom page.
   const LEAD = ['ticker', 'name', 'revenue_latest', 'revenue_cagr', 'latest_quarter_growth'];
   const BY_RANK = {
@@ -99,11 +102,12 @@ SCRIPT = r"""
     pe_times_pb: ['roce', 'market_cap', 'pe', 'pe_times_pb', 'momentum'],
     shareholder_yield: ['fcf_after_sbc_margin', 'market_cap', 'shareholder_yield', 'fcf_yield', 'pe', 'momentum'],
   };
-  const SHOW = [...LEAD, ...(BY_RANK[D.rank_by] || ['expected_growth', 'fcf_after_sbc_margin', 'roce', 'f_score']), 'flags'];
-  g('surv-sub').textContent = S.length ? `${S.length} companies passed every test. Click a column to sort.` : 'No company passed every test. The funnel shows which test to loosen.';
+  const SHOW = [...LEAD.slice(0, 2), ...(priced ? ['price'] : []), ...LEAD.slice(2), ...(BY_RANK[D.rank_by] || ['expected_growth', 'fcf_after_sbc_margin', 'roce', 'f_score']), 'flags'];
+  g('surv-sub').textContent = S.length ? `${S.length} companies passed every test. Click a column to sort.${priced ? ' P/E, the yields, Price implies and Gap were worked out at the price when the screen ran.' : ''}` : 'No company passed every test. The funnel shows which test to loosen.';
   const t = F.table(g('surv'), [
     {key: 'ticker', label: 'Ticker', left: true, fmt: (v, r) => `<b>${F.esc(v || '—')}</b>${r && r.held ? ' <span class="chip">held</span>' : ''}`},
     {key: 'name', label: 'Company', left: true, fmt: v => F.esc((v || '').slice(0, 30))},
+    {key: 'price', label: 'Price', fmt: (v, r) => F.isNum(v) ? `<span data-live="${F.esc(r.ticker)}" data-field="price">${F.money(v)}</span>` : '—'},
     {key: 'revenue_latest', label: 'Revenue', fmt: F.moneyC},
     {key: 'revenue_cagr', label: '3-yr growth', fmt: v => pct(v)},
     {key: 'latest_quarter_growth', label: 'Latest qtr', fmt: v => pct(v)},
@@ -127,6 +131,8 @@ SCRIPT = r"""
   ].filter(c => SHOW.includes(c.key)),
   rows, {sortKey: D.rank_by in (rows[0] || {}) ? D.rank_by : 'revenue_cagr', desc: !ASC.includes(D.rank_by)});
   g('q').addEventListener('input', e => t.setQuery(e.target.value));
+  // the price-led part: the price column follows the tick and the table redraws in place (sort and search kept)
+  PAGE.add({draw: () => { rows.forEach(r => { r.price = F.livePrice(r.ticker, r.build_price); }); t.redraw(); }});
   const N = D.near_misses || [];
   if (N.length) { g('near-card').hidden = false;
     F.table(g('near'), [
@@ -167,7 +173,8 @@ def build(data: object) -> tuple[str, str, dict]:
     if not isinstance(data, dict) or not isinstance(data.get("funnel"), list) or "survivors" not in data:
         raise InvalidInput("input must be a screen.py result (with funnel and survivors)")
     title = f"Stock Screener — {data.get('preset') or 'custom'}"
-    return title, page.render(title, data, BODY, SCRIPT), {"title": title, "survivors": len(data["survivors"]), "universe": data.get("universe")}
+    live = ",".join(s["ticker"] for s in data["survivors"] if isinstance(s, dict) and s.get("ticker") and isinstance((s.get("metrics") or {}).get("price"), (int, float)))
+    return title, page.render(title, data, BODY, SCRIPT), {"title": title, "survivors": len(data["survivors"]), "universe": data.get("universe"), "live": live}
 
 
 def main(argv: list[str] | None = None) -> int:

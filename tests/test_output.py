@@ -129,8 +129,8 @@ def _shared_text(name: str) -> str:
 # A digest is a change detector, and that is the intent: it catches an edit of any shape, including
 # the ones nobody enumerated. The value the failure prints is for a maintainer to paste AFTER the
 # review it names, not instead of it.
-SHARED_CSS_SHA256 = "67f461db236010ccc6999582390214499eedb7e805369443d76097ad2ac69539"
-SHARED_JS_SHA256 = "bf52fae19ef7dba24c6af50dfe2096c33399555ad351bf15257e27c84928e4a4"
+SHARED_CSS_SHA256 = "e98b58edf9a64bcf285aa41dc76dccb7dd203942808110d40bef1414670cd13f"
+SHARED_JS_SHA256 = "6edf3648069603ae1fad30f6f4a451b2de507c2f1894a5cd0c72b6e27939d51e"
 SHARED_GLOSSARY_SHA256 = "5f9580e6bdcc5364f207f45310fb7fd8b71bacb0469744e254f002c1f802c80d"
 
 

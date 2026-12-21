@@ -120,7 +120,7 @@ Run with the Bash tool. These scripts print JSON.
 | `snapshot.py` | The whole fetch in one go: accounts, positions, balances, prices, sectors, movers' news. |
 | `summary.py` | Pure math on data you already have. |
 | `render_brief.py` | Interactive page from a `snapshot.py` or `brief.py` result, with the headline analysis card when `--summary` is given and the "Performance vs. the market" card when `--history` is given. Prints `{"out", "title", "positions", "flags", "headlines"}`. |
-| `live_server.py` | In `live` mode: serves the rendered brief on this Mac (127.0.0.1) and ticks prices during the US session. `ensure --page brief=PAGE.html --brief-input KEEP.json [--no-open]` prints `{"url": {"brief"}, "pid", "port", "started"}`, or `{"live_off": true, "until"}` from 20:00 to 04:00 New York (nothing starts); exit 2 for bad arguments or a missing input, 5 when the server did not start or answer. |
+| `live_server.py` | In `live` mode: serves the rendered brief on this Mac (127.0.0.1) and ticks prices during the US session. It serves at any hour; from 20:00 to 04:00 New York prices stay at the last close. `ensure --page brief=PAGE.html --brief-input KEEP.json [--no-open]` prints `{"url": {"brief"}, "pid", "port", "started"}`; exit 2 for bad arguments or a missing input, 5 when the server did not start or answer. |
 | `history_report.py` | Daily portfolio value rebuilt from the ledger, the time-weighted return per account and combined, and SPY, QQQ and DIA over the same dates. Writes new broker activity into `ledger.json` as it tops the ledger up. Run only by the summary flow. |
 | `history.py` | Pure math behind `history_report.py`. |
 
@@ -214,10 +214,9 @@ Every script prints JSON.
       - Exit 4 with code `ETRADE_REAUTH` is the same login handoff as `brief.py`; after it, rerun `history_report.py` once.
       - Any other non-zero exit: render without `--history` and tell the user in one line why the chart is missing. Ignore `DIR/history.json` from then on, including in the reply: it holds the error, not a history. `LEDGER_EMPTY` is exit 0: pass the file as usual.
    3. Run `render_brief.py --in DIR/snapshot.json --out DIR/portfolio-snapshot.html --summary DIR/summary.json --history DIR/history.json`, leaving off `--history` when step 2 failed.
-   4. Deliver the page by mode. `static`: publish the HTML with the Artifact tool (icon dashboard, description "Portfolio brief as of DATE"), same file path each run. `live`: run `live_server.py ensure --page brief=DIR/portfolio-snapshot.html --brief-input DIR/brief-input.json`, no Artifact tool. If `ensure` fails, go static and say so in one line.
-   5. If `ensure` printed `live_off`, go static and say "Live pages are off until 4 AM Eastern; this run is static." Reply with the page reply format below. A live page opens at `url.brief` and ticks prices during the US session. Holdings stay as of the read time shown on the page; only prices are live.
-5. If the Artifact tool is not available in the session, follow the "No Artifact tool" rule: save the page with `local_page.py` and reply with the page format. The markdown fallback is the last resort.
-6. For a `--compare` run, present the delta against the saved snapshot instead of re-rendering every section.
+   4. Deliver the page live whenever it works: go static only when the mode is `static` (the person chose it) or `ensure` exits non-zero, never because of the hour. Run `live_server.py ensure --page brief=DIR/portfolio-snapshot.html --brief-input DIR/brief-input.json`, no Artifact tool. On a non-zero exit, go static and say why in one line. The page opens at `url.brief`.
+   5. `static`: publish the HTML with the Artifact tool (icon dashboard, description "Portfolio brief as of DATE"), same file path each run; with no Artifact tool, follow the "No Artifact tool" rule. Reply with the page reply format below. A live page ticks prices during the US session and shows the last close outside it; holdings stay as of the read time shown on the page.
+5. For a `--compare` run, present the delta against the saved snapshot instead of re-rendering every section.
 7. Offer the handoff. For each shown headline whose `ask` is non-empty, offer the `ask` verbatim. For anything else beyond the fixed layout, finish the brief first, then answer under "The analysis" below or hand off to the skill named in Background.
 
 ### **"Check in"**
@@ -335,8 +334,8 @@ Run this only when the person asks for a deep review by name. Answer any other q
    - The headline names the largest belief and the share of the portfolio resting on it, in 25 words or fewer. The summary says in two or three sentences what would make it wrong and what the holdings have in common.
    - `conclusions` is two to five sentences of 40 words or fewer, each one a finding a reader can repeat without opening the page. `render_review.py` rejects a missing list, a longer sentence or a forbidden verb.
    - Write conclusions across the bets, not one per bet: what the holdings have in common, which belief carries the most money, where the evidence is weakest, what the review could not cover. Say plainly when the review found nothing unusual.
-9. Run `render_review.py`. Publish the page with the Artifact tool: icon chart, description "Portfolio deep review as of DATE". If the Artifact tool is not available in the session, follow the "No Artifact tool" rule: save the page with `local_page.py` and reply with the page format. The markdown fallback is the last resort.
-10. Run `review_store.py save --in DIR/deep-review/page.json --source <page link>`.
+9. Run `render_review.py`. Show the page by the "Show the page" rule as `review`; on `static`, publish it with the Artifact tool: icon chart, description "Portfolio deep review as of DATE". If the Artifact tool is not available in the session, follow the "No Artifact tool" rule: save the page with `local_page.py` and reply with the page format. The markdown fallback is the last resort.
+10. Run `review_store.py save --in DIR/deep-review/page.json --source <page link>`. The saved link is the https artifact link: when the page was shown live, publish it with the Artifact tool as well, since a live link ends when the app stops.
 
 **The user asks to re-check a deep review**
 
@@ -456,7 +455,6 @@ Stop there. Add no closing summary, and answer the question fully yourself.
 **Deep review, markdown fallback:** the same parts without the link, plus each bet with its holdings and evidence on both sides, the overlaps and the unmapped holdings.
 
 ## Rules
-
 - Every number and every headline comes from the script. Do not recompute or add figures.
 - Never run `brief.py` or `snapshot.py` twice in one answer. The one rerun after an E*Trade login is the only exception.
 - Do not run accounts.py, portfolio.py, or quote.py as well. The snapshot already contains that data.
@@ -465,6 +463,7 @@ Stop there. Add no closing summary, and answer the question fully yourself.
 - Quotes are delayed, not live, except E*Trade real-time quotes on a live page whose status bar says so. Say so plainly if the user asks for "live" prices.
 - A news story under a mover is dated context for the move, never stated as its cause.
 - If the user asks a follow-up question about the numbers, switch to the portfolio-analysis skill.
+- **Show the page.** Run `${CLAUDE_PLUGIN_ROOT}/skills/get-started/scripts/live_server.py show --page NAME=PAGE.html --input NAME=RESULT.json` with the skill's Python, plus `--live NAME=SYMS` when the step names symbols. RESULT.json is the file the render step read. On `url`, give `url.NAME` as the page link; skip the Artifact tool. On `static`, publish as the step says and say why.
 - **No Artifact tool.** When the session has no Artifact tool, still render the page and skip only the publish step. Then run `"${SNAPTRADE_PY:-python3}" "${CLAUDE_PLUGIN_ROOT}/skills/get-started/scripts/local_page.py" --in PAGE.html` on the rendered file. It saves a standalone copy and opens it in the browser.
 - After `local_page.py`, reply with the page format and give its `path` where the artifact link goes. Write the markdown fallback only when no page was rendered or `local_page.py` exits non-zero.
 - Never provide buy, sell, or hold recommendations. If a user asks whether they should buy, sell, or hold a security, state clearly that you cannot make investment recommendations, then present relevant analysis they can use to make their own decision.

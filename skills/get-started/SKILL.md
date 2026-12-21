@@ -100,10 +100,15 @@ A report page for a session with no Artifact tool. Every skill that renders a pa
 "${SNAPTRADE_PY:-python3}" "${CLAUDE_PLUGIN_ROOT}/skills/get-started/scripts/local_page.py" --in PAGE.html [--name NAME] [--no-open]
 ```
 
-The local live-pages server, used when `pages.mode` is `live`. `ensure` registers the rendered pages and opens the first; `status` and `stop` manage it. It listens on 127.0.0.1 only. Each page carries a chat bar that asks Claude about the page through the claude.ai login, read-only. Exit 2 for bad arguments or a missing input file, 5 when the server did not start.
+The local live-pages server, used when `pages.mode` is `live`. It listens on 127.0.0.1 only. Each page carries a chat bar that asks Claude about the page through the claude.ai login, read-only.
+
+- `ensure` registers the rendered pages and opens the first. Exit 2 for bad arguments or a missing input file, 5 when the server did not start.
+- `show` is the delivery step every other skill runs. It prints the page URL, or `{"static": true, "why"}` when `pages.mode` is static or the server fails or refuses the page; the skill then publishes the artifact. Exit 0 in all three cases.
+- `status` and `stop` manage the server.
 
 ```bash
 "${SNAPTRADE_PY:-python3}" "${CLAUDE_PLUGIN_ROOT}/skills/get-started/scripts/live_server.py" ensure --page market=FRAGMENT [--market-input INDICES.json] [--page brief=FRAGMENT --brief-input KEEP.json] [--no-open]
+"${SNAPTRADE_PY:-python3}" "${CLAUDE_PLUGIN_ROOT}/skills/get-started/scripts/live_server.py" show --page NAME=PAGE.html [--input NAME=RESULT.json] [--live NAME=SYM,SYM] [--no-open]
 "${SNAPTRADE_PY:-python3}" "${CLAUDE_PLUGIN_ROOT}/skills/get-started/scripts/live_server.py" status
 "${SNAPTRADE_PY:-python3}" "${CLAUDE_PLUGIN_ROOT}/skills/get-started/scripts/live_server.py" stop
 ```
@@ -211,7 +216,7 @@ Ask in this order. Leave out the plan questions (5 to 8) when no account is conn
 | 6 | Stock picks | "What share of the portfolio do you want in stocks you pick yourself, with the rest in funds?" | **5%** / **10%** / **20%** / another figure: the plan measures your picks against that share and sends new money toward it; it sells nothing to get there unless you ask for a rebalance. / **Not managed**: the plan reports the share and sets no target. | `settings.py set plan.sleeves.PICKS.target 0.1`, or `none` |
 | 7 | Cash reserve | "How much cash should plans leave untouched?" | **$0** / **$5,000** / **$10,000** / another amount. A plan never spends this cash when it puts money to work. | `settings.py set plan.cash_reserve AMOUNT` |
 | 8 | Short-term gains | "May a plan sell a holding bought less than a year ago at a gain?" | **No, hold them** (the default): a plan leaves those holdings unsold in taxable accounts, so no gain is taxed at the short-term rate, and it can end further from target. / **Yes, allow**: a plan sells whatever reaches the target and shows the estimated tax. | `settings.py set taxes.short_term_gain_policy hold` or `allow` |
-| 9 | Pages | "Should the market and portfolio pages update prices live, or be a fixed page on claude.ai?" | **Live** (the default): the pages open in your browser from a small app on this Mac. During the US session (9:30 to 4:00 Eastern) prices and totals update every 15 seconds; the written analysis stays as of the run. The app is off from 8 PM to 4 AM Eastern, and a run then gets the fixed page. Only this Mac can see it. / **Fixed page**: each run publishes a page to claude.ai that you can open on any device or share; its numbers stay as of the run. | `settings.py set pages.mode live` or `static` |
+| 9 | Pages | "Should the plugin's pages open in a small app on this Mac, with chat and live prices, or be fixed pages on claude.ai?" | **Live** (the default): every page opens in your browser from a small app on this Mac, with a bar to ask Claude about it. On the market, brief and price-led pages (valuation, picks, trading, options, plan), prices update every 15 seconds during the US session (9:30 to 4:00 Eastern); the written analysis stays as of the run. Outside the session, including overnight, prices stay at the last close. A run gets the fixed page only when the app fails to start. Only this Mac can see it. / **Fixed page**: each run publishes a page to claude.ai that you can open on any device or share; its numbers stay as of the run. | `settings.py set pages.mode live` or `static` |
 
 - If the person answers question 5 with a yes and no ticker, and there is no `employer_candidate`, ask for the ticker in one line. That is the only follow-up question the form allows.
 - Accept anything close in meaning to a choice, map it to the saved value and show that value in the confirming table.
@@ -261,8 +266,8 @@ This case covers "turn off suggested questions", "turn off the trade plan check"
 
 **Turn live pages on or off**
 
-1. Run `settings.py set pages.mode live|static`. Live, the default, serves the market and brief pages from a local app that ticks prices during the US session. Static publishes a fixed claude.ai page, as before. Turn live off only when the person asks.
-2. Say that live runs only on this Mac, is off from 20:00 to 04:00 New York time (a run then gets the static page), and applies from the next brief or market run.
+1. Run `settings.py set pages.mode live|static`. Live, the default, serves every page from a local app with a chat bar, and ticks prices on the market, brief and price-led pages during the US session. Static publishes fixed claude.ai pages. Turn live off only when the person asks: every run uses the live app and falls back to static only when the app fails to start.
+2. Say that live runs only on this Mac, serves at any hour (prices stay at the last close outside the session), and applies from the next page a skill builds.
 
 **Show my settings**
 

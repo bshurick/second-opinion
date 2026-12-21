@@ -1,5 +1,40 @@
 # Changelog
 
+## 1.27.0
+
+- every page now opens in the local live app with a chat bar, not only the market and brief
+  pages. Each skill runs `live_server.py show` and publishes a static claude.ai page only when the
+  app fails to start or `pages.mode` is `static`.
+- price-led pages tick during the US session: valuation and deep valuation (price, gap to fair
+  value, scenario upside), deep picks and screen candidates, trading (price against the 52-week
+  range, moving averages and swing pivots), options (spot against every strike and breakeven) and
+  the portfolio plan (holding values, weights and drift). Figures worked out at the build price
+  stay as built, and their cards say so.
+- card edges: a blue edge marks Claude's written analysis (summary cards, review findings,
+  evidence, belief ledgers, pick theses) and an amber edge marks headlines, beside the green live
+  and grey fixed edges.
+- scripts: `live_server.py show` and `ensure` take `--page NAME=FRAG`, `--input NAME=JSON` and
+  `--live NAME=SYM,SYM` for any page. The screener and plan renderers print `live`, the symbols
+  their page ticks, and `global_plan.py` prints `positions`.
+- `show` slugs page names (`deep-BRK.B` to `deep-brk-b`), lists symbols it cannot tick in
+  `not_live` instead of failing, and falls back to static when the app refuses a page. Deep pages
+  whose link is saved (picks, reviews, cases, tax plans, decisions) are still published to
+  claude.ai, since a live link ends when the app stops.
+
+## 1.26.1
+
+- live pages are now the default delivery at any hour. The market and brief runs fall back to a
+  static claude.ai page only when the local app fails to start, or when you chose `pages.mode
+  static`. Before, every run from 8 PM to 4 AM Eastern got the static page.
+- the live app keeps serving overnight. It polls no prices from 20:00 to 04:00 New York, so pages
+  show the last close, and it stops after 30 minutes with no open tab, as it already did outside
+  the session by day. Page chat works overnight too.
+- scripts: `live_server.py ensure` no longer prints `{"live_off", "until"}`.
+- fixes: `live_server.py` talks to its own 127.0.0.1 server without the system proxy, which
+  macOS hands to Python and which kept `ensure` from seeing the server start; it reads process
+  command lines at full width, so Linux `ps` no longer cuts off the name it checks before
+  stopping a stale server. Both broke the live-server tests in CI.
+
 ## 1.26.0
 
 - live pages: ask Claude about the page without leaving it. A bar at the bottom of every live page

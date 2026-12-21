@@ -131,8 +131,8 @@ table.plain{border-collapse:collapse;width:100%;font-size:13px}table.plain th,ta
 <div id="intro"></div>
 <div class="tiles" id="headline"></div>
 <div id="about"></div>
-<section class="card wrap" id="sc-card"><h2>Scenarios</h2><p class="sub">Each row is one possible future for the business, what a share is worth if it happens, and what buying at today’s price would earn a year.</p><div class="twrap" id="sc"></div><p class="sub" id="implied" style="margin-top:12px"></p></section>
-<section class="card" id="strip-card"><h2>Price against the scenarios</h2><p class="sub">Where today’s price sits among the values the scenarios give.</p><div id="strip"></div></section>
+<section class="card wrap" id="sc-card" data-live-card data-static="Returns"><h2>Scenarios</h2><p class="sub">Each row is one possible future for the business, what a share is worth if it happens, and what buying at today’s price would earn a year.</p><div class="twrap" id="sc"></div><p class="sub" id="implied" style="margin-top:12px"></p></section>
+<section class="card" id="strip-card" data-live-card><h2>Price against the scenarios</h2><p class="sub">Where today’s price sits among the values the scenarios give.</p><div id="strip"></div></section>
 <div id="blocks"></div>
 <section data-help="none"><h2>Flags</h2>""" + page.FLAGS_INTRO + """<ul class="flags" id="flags"></ul></section>
 <p class="note">Every value is the scripts’ output at the stated assumptions. Scenarios are possible futures, not forecasts, and carry no probabilities; the annualized return assumes the price reaches the scenario’s value at the horizon. General information at the stated assumptions, not financial, tax, or legal advice.</p>
@@ -142,7 +142,10 @@ SCRIPT = r"""
 (() => {
   const D = window.DATA, F = FA, M = D.model, R = D.returns || {scenarios: []};
   const g = id => document.getElementById(id), esc = F.esc, money = v => F.money(v), pct = v => F.pct(v, 1, true);
-  const price = D.price, ret = Object.fromEntries((R.scenarios || []).map(s => [s.name, s]));
+  // on the live app the price follows the tick (FA.livePrice); the scenarios and their returns stay as built
+  const buildPrice = D.price;
+  let price = buildPrice;
+  const ret = Object.fromEntries((R.scenarios || []).map(s => [s.name, s]));
   const scs = M.scenarios;
   g('h1').textContent = `${D.symbol || ''} deep valuation`.trim();
   g('sub').textContent = `Price ${money(price)}${D.as_of ? ' · as of ' + D.as_of : ''} · ${scs.length} scenarios · ${M.horizon}-year horizon`;
@@ -180,20 +183,6 @@ SCRIPT = r"""
   const C = scs[0], cr = ret[C.name] || {}, worst = gated.reduce((a, s) => s.value_per_share < a.value_per_share ? s : a, gated[0]), wr = ret[worst.name] || {};
   const allv = scs.filter((s, i) => i === 0 || !s.reference).map(s => s.value_per_share).filter(F.isNum), irrTxt = r => F.isNum(r.irr) ? pct(r.irr) : '—';
   const tile = (k, v, d) => `<div class="tile"><div class="k">${esc(k)}</div><div class="v">${v}</div><div class="d">${d}</div></div>`;
-  g('headline').innerHTML = tile('Price', esc(money(price)), D.as_of ? 'as of ' + esc(D.as_of) : '&nbsp;')
-    + tile('Central value', esc(money(C.value_per_share)), `${esc(C.name)}${F.isNum(C.upside) ? ' · ' + esc(pct(C.upside)) + ' vs price' : ''}`)
-    + tile('Central return / yr', esc(irrTxt(cr)), `${esc(C.name)} · ${M.horizon}-year horizon`)
-    + tile('Worst case', esc(money(worst.value_per_share)), `${esc(worst.name)} · ${esc(irrTxt(wr))} a year`)
-    + (ST ? tile('Stress test', esc(money(ST.value_per_share)), `${esc(ST.name)} · ${esc(irrTxt(ret[ST.name] || {}))} a year · several risks at once`) : '')
-    + tile('Range', `${esc(money(Math.min(...allv)))} to ${esc(money(Math.max(...allv)))}`, 'scenarios not averaged');
-
-  F.table(g('sc'), [
-    {key: 'name', label: 'Scenario', left: true, fmt: (v, r) => `${r.central ? '<span class="pill pill-central">Central</span>' : ''}${r.stress ? '<span class="pill" style="margin-left:0;margin-right:6px">Stress test</span>' : ''}${r.reference ? '<span class="pill" style="margin-left:0;margin-right:6px">Reference only</span>' : ''}<b>${esc(v)}</b><div class="muted" style="font-size:12px">${esc(r.summary)}</div>${r.must.length ? `<ul class="must">${r.must.map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}`},
-    {key: 'value', label: 'Value / share', fmt: v => money(v)},
-    {key: 'upside', label: 'vs price', fmt: v => F.isNum(v) ? pct(v) : '—'},
-    {key: 'irr', label: `Return / yr (${M.horizon}y)`, fmt: v => F.isNum(v) ? pct(v) : '—'},
-    {key: 'mult', label: 'Total multiple', fmt: v => F.isNum(v) ? F.num(v, 2) + '×' : '—'},
-  ], scs.map((s, i) => ({central: i === 0, stress: i > 0 && !!s.stress, reference: i > 0 && !!s.reference, name: s.name, summary: s.summary, value: s.value_per_share, upside: s.upside, irr: (ret[s.name] || {}).irr, mult: (ret[s.name] || {}).total_multiple, must: s.must_be_true || []})), {sortKey: 'value', pin: r => r.central});
   const IM = M.implied;
   if (IM && F.isNum(IM.value)) {
     const what = IM.field === 'roe_shift' ? 'return on equity' : 'operating margin';
@@ -205,6 +194,25 @@ SCRIPT = r"""
     sections: [{title: 'How the return is built', html: '<p>The return counts the cash paid to shareholders along the way (dividends and buybacks from the model’s free cash flow) and the value of a share at the horizon, against today’s price. The scenarios carry no probabilities: which future is likelier is the reader’s judgement.</p>'}]});
 
   // strip: one axis, a tick per scenario value and one for the price
+  // the price-led part: headline tiles, the scenarios' gap to the price and the strip, drawn again on every tick
+  const drawLive = () => {
+  price = F.livePrice(D.symbol || '', buildPrice);
+  const moved = price !== buildPrice;
+  const up = sc => moved ? (F.isNum(sc.value_per_share) && price > 0 ? sc.value_per_share / price - 1 : null) : sc.upside;
+  g('headline').innerHTML = tile('Price', `<span data-live="${esc(D.symbol || '')}" data-field="price">${esc(money(price))}</span>`, D.as_of ? 'as of ' + esc(D.as_of) : '&nbsp;')
+    + tile('Central value', esc(money(C.value_per_share)), `${esc(C.name)}${F.isNum(up(C)) ? ' · ' + esc(pct(up(C))) + ' vs price' : ''}`)
+    + tile('Central return / yr', esc(irrTxt(cr)), `${esc(C.name)} · ${M.horizon}-year horizon${moved ? ` · bought at ${esc(money(buildPrice))}` : ''}`)
+    + tile('Worst case', esc(money(worst.value_per_share)), `${esc(worst.name)} · ${esc(irrTxt(wr))} a year`)
+    + (ST ? tile('Stress test', esc(money(ST.value_per_share)), `${esc(ST.name)} · ${esc(irrTxt(ret[ST.name] || {}))} a year · several risks at once`) : '')
+    + tile('Range', `${esc(money(Math.min(...allv)))} to ${esc(money(Math.max(...allv)))}`, 'scenarios not averaged');
+
+  F.table(g('sc'), [
+    {key: 'name', label: 'Scenario', left: true, fmt: (v, r) => `${r.central ? '<span class="pill pill-central">Central</span>' : ''}${r.stress ? '<span class="pill" style="margin-left:0;margin-right:6px">Stress test</span>' : ''}${r.reference ? '<span class="pill" style="margin-left:0;margin-right:6px">Reference only</span>' : ''}<b>${esc(v)}</b><div class="muted" style="font-size:12px">${esc(r.summary)}</div>${r.must.length ? `<ul class="must">${r.must.map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}`},
+    {key: 'value', label: 'Value / share', fmt: v => money(v)},
+    {key: 'upside', label: 'vs price', fmt: v => F.isNum(v) ? pct(v) : '—'},
+    {key: 'irr', label: `Return / yr (${M.horizon}y)`, fmt: v => F.isNum(v) ? pct(v) : '—'},
+    {key: 'mult', label: 'Total multiple', fmt: v => F.isNum(v) ? F.num(v, 2) + '×' : '—'},
+  ], scs.map((s, i) => ({central: i === 0, stress: i > 0 && !!s.stress, reference: i > 0 && !!s.reference, name: s.name, summary: s.summary, value: s.value_per_share, upside: up(s), irr: (ret[s.name] || {}).irr, mult: (ret[s.name] || {}).total_multiple, must: s.must_be_true || []})), {sortKey: 'value', pin: r => r.central});
   const vals = scs.map(s => s.value_per_share).concat([price]).filter(F.isNum);
   const lo = Math.min(...vals, 0), hi = Math.max(...vals) * 1.08, W = 960, H = 34 + 22 * scs.length;
   const X = v => 20 + (W - 160) * (v - lo) / ((hi - lo) || 1);
@@ -212,6 +220,8 @@ SCRIPT = r"""
   scs.forEach((s, i) => { const x = X(s.value_per_share), y = 14 + 22 * i; svg += `<line x1="${X(lo)}" x2="${x}" y1="${y}" y2="${y}" stroke="${F.S[i % 8]}" stroke-width="${i === 0 ? 12 : 8}" stroke-linecap="round" opacity=".8"/><text x="${x + 8}" y="${y + 4}" font-size="12" fill="var(--ink)">${esc(s.name)}${i === 0 ? ' (central)' : ''} ${esc(money(s.value_per_share))}</text>`; });
   svg += `<line x1="${X(price)}" x2="${X(price)}" y1="4" y2="${H - 8}" stroke="var(--ink)" stroke-dasharray="4 3"/><text x="${X(price)}" y="${H - 1}" font-size="11" text-anchor="middle" fill="var(--muted)">price ${esc(money(price))}</text></svg>`;
   g('strip').innerHTML = svg;
+  };
+  PAGE.add({draw: drawLive});
   F.help(g('strip-card'), {lead: 'Each bar runs to one scenario’s value per share; the dashed line is today’s price. Bars that end left of the line are futures in which the share is worth less than it costs.'});
 
   const card = (title, sub) => { const c = F.el('section', {class: 'card wrap'}); c.innerHTML = `<h2>${esc(title)}</h2><p class="sub">${sub}</p>`; g('blocks').appendChild(c); const body = F.el('div'); c.appendChild(body); return [c, body]; };
@@ -262,6 +272,7 @@ SCRIPT = r"""
     } else if (b.type === 'ledger') {
       const L = D.ledger || [], marked = L.some(e => e.effect);
       const [c, el] = card('Belief ledger', marked ? 'The beliefs the value depends on, sorted by what the research means for the stock: working against the value, working for it, or still unsettled.' : 'The beliefs the value depends on, what the evidence says about each, and what that changed in the model.');
+      c.dataset.edge = 'analysis';   // the research's own reading: the blue edge
       const ev = xs => (xs || []).map(x => `<li>${esc(x.claim)} <span class="src">${esc(x.source)}, ${esc(x.date)}</span></li>`).join('') || '<li class="muted">none found</li>';
       const detail = e => `<div class="ev"><div><h3>Evidence for</h3><ul>${ev(e.for)}</ul></div><div><h3>Evidence against</h3><ul>${ev(e.against)}</ul></div></div>
         ${e.consequence ? `<div class="cq"><b>In the model:</b> ${esc(e.consequence.segment || '')} ${esc(e.consequence.field || '')} — ${esc(e.consequence.change || '')}</div>` : ''}`;
@@ -284,6 +295,7 @@ SCRIPT = r"""
       F.help(c, {lead: 'A record of past promises against outcomes. A habit of missing guidance is one reason the model discounts management’s current plan more heavily.'});
     } else if (b.type === 'forensics') {
       const [c, el] = card('Accounting findings', 'Places where the reported numbers and the cash or the notes tell different stories.');
+      c.dataset.edge = 'analysis';   // the research's own reading: the blue edge
       F.table(el, [{key: 'finding', label: 'Finding', left: true}, {key: 'severity', label: 'Severity', left: true}, {key: 'source', label: 'Source', left: true}], b.items, {sortKey: 'severity'});
       F.help(c, {lead: 'Findings from reading the statements and notes against each other: profit running ahead of cash, balances growing faster than sales, changes in accounting choices.'});
     } else if (b.type === 'skepticism') {
@@ -322,6 +334,7 @@ SCRIPT = r"""
       F.help(c, {lead: 'The standard engine could not express this part of the business, so a separate calculation was written and rerun by an independent check.'});
     } else if (b.type === 'text') {
       const [c, el] = card(b.title, 'Notes from the research that the tables do not show.');
+      c.dataset.edge = 'analysis';   // the research's own reading: the blue edge
       el.innerHTML = md(b.markdown);
       F.help(c, {lead: 'A short write-up of something from the research that matters for the value.'});
     }

@@ -42,7 +42,8 @@ each of those growth picks whose value in all accounts passes the 5% pick cap of
 holdings plus cash; it makes no trade. ``--suggest-bands`` adds per-key annualized
 volatility from one batched year of Yahoo closes and proposes band widths —
 proposals, not advice. Output is rebalance.py's contract plus ``sources``,
-``accounts``, ``holdings_by_account``, ``lot_sources`` and, with
+``accounts``, ``holdings_by_account``, ``lot_sources``, ``positions`` (each holding's
+symbol, units, price and account, for the plan page's live values) and, with
 --suggest-bands, ``suggested_bands``. stdin is unused. This is a plan; orders
 go through the portfolio-analysis trading protocol.
 
@@ -649,6 +650,8 @@ def run(args: list[str], *, overrides: dict | None = None) -> dict:
         raise InvalidInput(str(exc)) from exc
     result["flags"] = list(result.get("flags") or []) + growth_flags + store_flags + employer_flags + hub.unavailable_flags()
     out = {"sources": sources, "accounts": [a["account_id"] for a in accounts], "holdings_by_account": holdings_by_account, "lot_sources": lot_sources, **result}
+    # each holding as read, so the plan page can tick a group of several holdings from live prices
+    out["positions"] = [{k: p[k] for k in ("symbol", "units", "price", "account")} for p in held["positions"]]
     if picks_groups:
         out["picks_groups"] = picks_groups
     if overrides:

@@ -243,7 +243,7 @@ Vested shares arrive as shares and show up as employer stock. The employer polic
 **Delivering the page** (withdraw and global rebalance)
 
 1. Run `render.py --in DIR/portfolio-plan.json --out DIR/portfolio-plan.html` (it renders the `global` part).
-2. Publish it with the Artifact tool (icon scale, description "Portfolio plan as of DATE"), republish the same path on later runs, and reply with the page format.
+2. Show it by the "Show the page" rule as `plan`, live the render output's `live` symbols; on `static`, publish it with the Artifact tool (icon scale, description "Portfolio plan as of DATE"), republish the same path on later runs, and reply with the page format.
 3. If the Artifact tool is not available in the session, follow the "No Artifact tool" rule: save the page with `local_page.py` and reply with the page format. The global markdown format is the last resort.
 
 ### After every run
@@ -329,6 +329,7 @@ Do not repeat the sections the page carries. If the user asks for a number the p
 - Never treat a light valuation as deep. A light pick in the tilt keeps its `LIGHT_VALUATION` flag in the reply.
 - Never send picks money to a retirement account, or to the employer stock unless it has a saved deep pick.
 - No advice about whether to rebalance. State what the bands say and what the trades would do. Present suggested bands as proposals.
+- **Show the page.** Run `${CLAUDE_PLUGIN_ROOT}/skills/get-started/scripts/live_server.py show --page NAME=PAGE.html --input NAME=RESULT.json` with the skill's Python, plus `--live NAME=SYMS` when the step names symbols. RESULT.json is the file the render step read. On `url`, give `url.NAME` as the page link; skip the Artifact tool. On `static`, publish as the step says and say why.
 - **No Artifact tool.** When the session has no Artifact tool, still render the page and skip only the publish step. Then run `"${SNAPTRADE_PY:-python3}" "${CLAUDE_PLUGIN_ROOT}/skills/get-started/scripts/local_page.py" --in PAGE.html` on the rendered file. It saves a standalone copy and opens it in the browser.
 - After `local_page.py`, reply with the page format and give its `path` where the artifact link goes. Write the markdown fallback only when no page was rendered or `local_page.py` exits non-zero.
 - Never provide buy, sell, or hold recommendations. If a user asks whether they should buy, sell, or hold a security, state clearly that you cannot make investment recommendations, then present relevant analysis they can use to make their own decision.

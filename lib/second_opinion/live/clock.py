@@ -10,7 +10,7 @@ NY = ZoneInfo("America/New_York")
 OPEN = time(9, 30)
 CLOSE = time(16, 0)
 STOP = time(20, 0)
-START = time(4, 0)  # the stop window is STOP..START overnight
+START = time(4, 0)  # STOP..START overnight: nothing is polled
 
 # NYSE early closes: the session ends at 1:00 PM New York.
 EARLY_CLOSE = time(13, 0)

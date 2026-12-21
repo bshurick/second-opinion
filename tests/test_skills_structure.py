@@ -763,3 +763,35 @@ def test_the_quick_reader_starts_at_zero_searches() -> None:
     text = (SKILLS_ROOT / "stock-screener" / "references" / "picker-roles.md").read_text()
     assert "Start at zero" in text and "canonical industry artifact" in text
     assert "0, or 1 per company for an unresolved external belief" in text
+
+
+@pytest.mark.parametrize("skill_name", ALL_SKILLS)
+def test_page_skills_deliver_through_show(skill_name: str) -> None:
+    """Every page a skill publishes goes through the live app first: each publish step names the
+    "Show the page" rule, and the skill states that rule with the `show` command."""
+    _, body = _parse_frontmatter(_skill_md_path(skill_name).read_text())
+    steps = [line for line in body.splitlines() if ("Artifact tool: icon" in line or "Artifact tool (icon" in line)
+             and "`static`:" not in line]   # a static-mode branch of a skill's own live flow
+    if not steps or skill_name in ("market-analysis",):   # market keeps its own live flow through `ensure`
+        return
+    assert all("Show the page" in line for line in steps), [s[:90] for s in steps if "Show the page" not in s]
+    assert "- **Show the page.**" in body and "live_server.py show --page" in body
+
+
+SAVED_LINKS = {  # steps that store a page link, which must outlive the local live app
+    "stock-screener": "Keep each finalist's https page link",
+    "portfolio-analysis": "review_store.py save --in", "real-estate": "case_store.py save --in",
+    "tax-aware": "plan_store.py save --in", "trade-review": "decision_store.py save --in",
+    "valuation": "save the baseline: `picks.py save-deep",
+}
+
+
+def _saved_link_lines(text: str, marker: str) -> list[str]:
+    return [ln for ln in text.splitlines() if marker in ln and ln.lstrip()[:1] in "-0123456789"]
+
+
+@pytest.mark.parametrize("skill", sorted(SAVED_LINKS))
+def test_saved_page_links_come_from_the_artifact_tool(skill: str) -> None:
+    """A live link ends when the app stops; a saved link is the published artifact's."""
+    lines = _saved_link_lines((SKILLS_ROOT / skill / "SKILL.md").read_text(encoding="utf-8"), SAVED_LINKS[skill])
+    assert lines and all("Artifact tool" in ln for ln in lines), lines

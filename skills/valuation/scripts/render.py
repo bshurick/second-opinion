@@ -63,8 +63,8 @@ BODY = """
 <p class="sub" id="sub"></p>
 <div id="explain"></div>
 <div class="tiles" id="tiles"></div>
-<section class="card" id="mos-card"><h2 id="mos-h">Margin of safety by method</h2><p class="sub" id="mos-sub"></p><div id="mos"></div></section>
-<section class="card" id="dcf-card" hidden><h2 id="dcf-h">Discounted cash flow</h2><p class="sub">What one share is worth if the business produces the cash in the forecast, counted in today’s money.</p>
+<section class="card" id="mos-card" data-live-card><h2 id="mos-h">Margin of safety by method</h2><p class="sub" id="mos-sub"></p><div id="mos"></div></section>
+<section class="card" id="dcf-card" data-static hidden><h2 id="dcf-h">Discounted cash flow</h2><p class="sub">What one share is worth if the business produces the cash in the forecast, counted in today’s money.</p>
   <div class="grid2" style="margin-bottom:8px"><div><dl class="kv" id="dcf-kv"></dl></div><div><p class="sub" id="dcf-grid-sub"></p><div id="dcf-grid"></div><div class="legend" id="dcf-legend"></div></div></div>
 </section>
 <div class="grid2" id="alt-dcf" hidden>
@@ -80,8 +80,8 @@ BODY = """
   <div class="card"><h2 id="norm-h">Normalized (mid-cycle) earnings</h2><p class="sub" id="norm-sub"></p><dl class="kv" id="norm"></dl></div>
 </div>
 <section class="card" id="type-card" hidden><h2 id="type-h"></h2><p class="sub">A yardstick that suits this kind of company better than the cash-flow value.</p><dl class="kv" id="type-kv"></dl></section>
-<section class="card" id="comps-card" hidden><h2 id="comps-h">Comparable multiples</h2><p class="sub" id="comps-sub"></p><div class="twrap" id="comps"></div></section>
-<section class="card" id="ddm-card" hidden><h2 id="ddm-h">Dividend discount model</h2><p class="sub">What a share is worth as the stream of future dividends, counted in today’s money.</p>
+<section class="card" id="comps-card" data-static hidden><h2 id="comps-h">Comparable multiples</h2><p class="sub" id="comps-sub"></p><div class="twrap" id="comps"></div></section>
+<section class="card" id="ddm-card" data-static hidden><h2 id="ddm-h">Dividend discount model</h2><p class="sub">What a share is worth as the stream of future dividends, counted in today’s money.</p>
   <div class="grid2" style="margin-bottom:8px"><div><dl class="kv" id="ddm-kv"></dl></div><div><p class="sub" id="ddm-grid-sub"></p><div id="ddm-grid"></div></div></div>
 </section>
 <section data-help="none"><h2>Flags</h2>""" + page.FLAGS_INTRO + """<ul class="flags" id="flags"></ul></section>
@@ -93,7 +93,9 @@ SCRIPT = r"""
   const D = window.DATA, F = FA, I = D.intrinsic || null, X = D.dcf || null, OE = D.dcf_owner_earnings || null, MID = D.dcf_mid_cycle || null, CO = D.comps || null, DD = D.ddm || null;
   const g = id => document.getElementById(id);
   const sym = D.symbol || '';
-  const price = F.isNum(D.price) ? D.price : (I && F.isNum(I.inputs.price)) ? I.inputs.price : (X && X.implied && F.isNum(X.implied.current_share_price)) ? X.implied.current_share_price : null;
+  // on the live app the price follows the tick (FA.livePrice); every other figure stays as built
+  const buildPrice = F.isNum(D.price) ? D.price : (I && F.isNum(I.inputs.price)) ? I.inputs.price : (X && X.implied && F.isNum(X.implied.current_share_price)) ? X.implied.current_share_price : null;
+  let price = buildPrice;
   const bigN = v => F.isNum(v) ? F.moneyC(v).replace('$', '') : '—';
   const money = v => F.money(v), pct1 = v => F.pct(v, 1), pct2 = v => F.pct(v, 2);
   const disc = v => (F.isNum(price) && F.isNum(v) && v > 0) ? 1 - price / v : null;
@@ -159,18 +161,6 @@ SCRIPT = r"""
   if (I) for (const m of I.margin_of_safety || []) if (F.isNum(m.value) && m.value > 0) est.push({key: m.method, value: m.value});
   for (const [k, r] of [['dcf', X], ['dcf_owner_earnings', OE], ['dcf_mid_cycle', MID], ['ddm', DD]]) if (r && F.isNum(r.fair_value_per_share) && r.fair_value_per_share > 0) est.push({key: k, value: r.fair_value_per_share});
   if (CO && F.isNum(CO.summary.median) && CO.summary.median > 0) est.push({key: 'comps', value: CO.summary.median});
-  const tiles = [];
-  if (F.isNum(price)) tiles.push(['Price', money(price), F.esc(sym) || 'current share price']);
-  if (est.length) { const vs = est.map(e => e.value); tiles.push(['Range of estimates', `${money(Math.min(...vs))} – ${money(Math.max(...vs))}`, `${est.length} estimates from the methods below`]); }
-  if (est.length && F.isNum(price)) { const above = est.filter(e => e.value > price).length;
-    tiles.push(['Estimates above the price', `${above} of ${est.length}`, above === 0 ? 'the price is above every estimate' : above === est.length ? 'every estimate is above the price' : 'the price sits inside the range']); }
-  const RT = D.returns;
-  if (RT && RT.scenarios && RT.scenarios.length) {
-    const r = RT.scenarios.map(s => `${F.esc(s.name)} ${F.isNum(s.irr) ? F.pct(s.irr, 1, true) : '—'}`).join(' · ');
-    tiles.push([`Return a year over ${RT.horizon} years`, r, 'at today’s price, if the price reaches each case’s value']);
-  }
-  g('tiles').innerHTML = tiles.map(([k, v, d]) => `<div class="tile"><div class="k">${k}</div><div class="v">${v}</div><div class="d">${d}</div></div>`).join('');
-  F.armTerms(g('tiles'));
   // margin of safety
   const rows = [];
   if (I) for (const m of I.margin_of_safety || []) rows.push({key: m.method, value: m.value, discount: m.discount, band: m.band, src: 'intrinsic.py'});
@@ -178,6 +168,21 @@ SCRIPT = r"""
   if (CO) rows.push({key: 'comps', value: CO.summary.median, discount: disc(CO.summary.median), src: 'derived'});
   if (DD) rows.push({key: 'ddm', value: DD.fair_value_per_share, discount: disc(DD.fair_value_per_share), src: 'derived'});
   const withDisc = rows.filter(r => F.isNum(r.value) && r.value > 0);
+  // the price-led part: tiles and the estimates-against-price chart, drawn again on every tick
+  const drawLive = () => {
+  price = F.livePrice(sym, buildPrice);
+  const tiles = [];
+  if (F.isNum(price)) tiles.push(['Price', `<span data-live="${F.esc(sym)}" data-field="price">${money(price)}</span>`, F.esc(sym) || 'current share price']);
+  if (est.length) { const vs = est.map(e => e.value); tiles.push(['Range of estimates', `${money(Math.min(...vs))} – ${money(Math.max(...vs))}`, `${est.length} estimates from the methods below`]); }
+  if (est.length && F.isNum(price)) { const above = est.filter(e => e.value > price).length;
+    tiles.push(['Estimates above the price', `${above} of ${est.length}`, above === 0 ? 'the price is above every estimate' : above === est.length ? 'every estimate is above the price' : 'the price sits inside the range']); }
+  const RT = D.returns;
+  if (RT && RT.scenarios && RT.scenarios.length) {
+    const r = RT.scenarios.map(s => `${F.esc(s.name)} ${F.isNum(s.irr) ? F.pct(s.irr, 1, true) : '—'}`).join(' · ');
+    tiles.push([`Return a year over ${RT.horizon} years`, r, `bought at ${money(buildPrice)}, if the price reaches each case’s value`]);
+  }
+  g('tiles').innerHTML = tiles.map(([k, v, d]) => `<div class="tile"><div class="k">${k}</div><div class="v">${v}</div><div class="d">${d}</div></div>`).join('');
+  F.armTerms(g('tiles'));
   if (withDisc.length && F.isNum(price)) {
     const vals = [...withDisc.map(r => r.value), price], ticks = F.niceTicks(Math.min(0, ...vals), Math.max(...vals) * 1.05), lo = ticks[0], hi = ticks[ticks.length - 1];
     const X0 = 230, W = 960, X1 = W - 170, RH = 30, H = withDisc.length * RH + 40, xs = v => X0 + (X1 - X0) * (v - lo) / (hi - lo);
@@ -195,6 +200,8 @@ SCRIPT = r"""
     g('mos-sub').innerHTML = `Each dot is one method's estimate of a share's worth; the dashed line is today's price. Green dots sit above the price, red below. Graham's rule of thumb for a ${T('margin of safety')} was an estimate a third above the price.`;
     F.armTerms(g('mos-sub'));
   } else { g('mos').innerHTML = '<span class="muted">' + (rows.length ? 'no price given; the comparison with price is skipped' : 'no value estimates') + '</span>'; }
+  };
+  PAGE.add({draw: drawLive});
   // heatmap around price with the base case outlined
   // rowName/colName are plain text (used in tooltips); rowHtml/colHtml are the glossary-marked versions for the header cell
   function heat(root, rowVals, colVals, values, base, rowName, colName, rowHtml, colHtml) {

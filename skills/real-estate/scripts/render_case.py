@@ -50,7 +50,7 @@ table.t td,table.t th{padding:4px 10px 4px 0;border-bottom:1px solid var(--grid)
 <section class="card" id="in-card"><h2>Inputs and evidence</h2><p class="sub">Every number the calculators used, and what it rests on.</p><div class="scroll" id="in"></div></section>
 <section class="card" id="co-card" hidden><h2>One-time costs</h2><p class="sub">Costs the documents and research turned up. Each scenario uses their low, middle or high total.</p><div class="scroll" id="co"></div></section>
 <section class="card" id="cm-card" hidden><h2>Comparable sales and rents</h2><p class="sub" id="cm-sub"></p><div class="scroll" id="cm"></div></section>
-<section class="card side" id="ev-card"><h2>Evidence on both sides</h2><div id="ev"></div></section>
+<section class="card side" id="ev-card" data-edge="analysis"><h2>Evidence on both sides</h2><div id="ev"></div></section>
 <section class="card" id="qs-card" hidden><h2>Open questions</h2><p class="sub">What this review could not settle, and who can.</p><ul class="qs" id="qs"></ul></section>
 <section class="card" id="wa-card" hidden><h2>What to watch</h2><p class="sub">What would break the central case, earliest check first.</p><div id="wa"></div></section>
 <section data-help="none"><h2>Flags</h2>""" + page.FLAGS_INTRO + """<ul class="flags" id="flags"></ul></section>

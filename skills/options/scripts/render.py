@@ -55,11 +55,12 @@ tr.atm td{background:color-mix(in srgb,var(--s1) 14%,transparent);font-weight:60
 <p class="sub" id="sub"></p>
 <div id="explain"></div>
 <div class="tiles" id="tiles"></div>
+<section class="card" id="levels-card" data-live-card hidden><h2 id="levels-h">Price against the strikes</h2><p class="sub" id="levels-sub"></p><div class="twrap" id="levels"></div></section>
 <div class="grid2">
-  <div class="card" id="cone-card"><h2 id="cone-h">Expected move</h2><p class="sub" id="cone-sub"></p><div id="cone"></div></div>
+  <div class="card" id="cone-card" data-static><h2 id="cone-h">Expected move</h2><p class="sub" id="cone-sub"></p><div id="cone"></div></div>
   <div class="card" id="vol-card"><h2 id="vol-h">Implied vs realized volatility</h2><p class="sub" id="vol-sub"></p><div id="vol"></div></div>
 </div>
-<section class="card" id="chain-card" hidden><h2 id="chain-h">Chain</h2>
+<section class="card" id="chain-card" data-static="Quotes" hidden><h2 id="chain-h">Chain</h2>
   <p class="sub" id="chain-sub"></p>
   <div class="controls">
     <input id="q" type="search" placeholder="Filter strikes" aria-label="Filter strikes">
@@ -68,13 +69,13 @@ tr.atm td{background:color-mix(in srgb,var(--s1) 14%,transparent);font-weight:60
   <div class="twrap" id="chain"></div>
 </section>
 <section class="card" id="ts-card" hidden><h2 id="ts-h">Term structure</h2><p class="sub" id="ts-sub"></p><div class="twrap" id="ts"></div></section>
-<section class="card" id="pos-card" hidden><h2 id="pos-h">Contract or strategy</h2><p class="sub">What the position you described makes or loses at expiry across a range of prices.</p>
+<section class="card" id="pos-card" data-static hidden><h2 id="pos-h">Contract or strategy</h2><p class="sub">What the position you described makes or loses at expiry across a range of prices.</p>
   <div class="grid2" style="margin-bottom:8px">
     <div><div id="greeks"></div><div id="legs"></div><div id="strategy"></div></div>
     <div><div id="payoff"></div><p class="note" id="payoff-note" style="margin-top:6px"></p></div>
   </div>
 </section>
-<section class="card" id="assign-card" hidden><h2 id="assign-h">Early-assignment candidates</h2><p class="sub">Short options the buyer might exercise before expiry, and why.</p><div class="twrap" id="assign"></div></section>
+<section class="card" id="assign-card" data-static hidden><h2 id="assign-h">Early-assignment candidates</h2><p class="sub">Short options the buyer might exercise before expiry, and why.</p><div class="twrap" id="assign"></div></section>
 <section data-help="none"><h2>Risk notes</h2><p class="sub">Risks this position carries, picked out from the figures on this page.</p><ul class="risks" id="risks"></ul></section>
 <p class="note" id="note">Chain quotes are delayed Yahoo data. Black-Scholes greeks, probabilities and the expected move assume European exercise, lognormal prices and constant volatility; the assignment screen is a rule of thumb, not a boundary solve. Max pain is context, never a target. The expected-move cone is drawn as spot × ATM IV × √(days/365) between today and expiry from the chain's spot, ATM IV and days. Options orders cannot be placed through this plugin. General information at the stated assumptions, not financial, tax, or legal advice.</p>
 """
@@ -124,11 +125,16 @@ SCRIPT = r"""
   const exps = base.expiries || [];
   if (exps.length) sub += ` · listed expiries: ${exps.slice(0, 8).join(', ')}${exps.length > 8 ? ` +${exps.length - 8} more` : ''}`;
   g('sub').textContent = sub;
-  // tiles
-  const tiles = [];
+  // tiles: on the live app the spot price follows the tick (FA.livePrice); every option figure stays as read
   const IV = T('implied volatility', 'IV'), OI = T('open interest', 'OI'), ATM = T('at the money', 'ATM'), HV = n => T('historical volatility', 'HV' + n);
+  const lsym = String(sym).toUpperCase(), buildSpot = C ? C.spot : TS.spot;
+  let spot = buildSpot;
+  const cell = (v, field, fmt) => `<span data-live="${F.esc(lsym)}" data-field="${field}">${fmt(v)}</span>`;
+  const spotTile = () => { const ticking = F.livePrice(lsym, null) !== null;
+    return [T('spot', 'Spot'), cell(spot, 'price', money), ticking ? `${F.esc(sym)} · options read at ${money(buildSpot)}` : F.esc(sym)]; };
+  const tiles = [];
   if (C) {
-    tiles.push([T('spot', 'Spot'), money(C.spot), sym]);
+    tiles.push(null);
     tiles.push([T('expiration date', 'Expiry'), F.esc(C.expiry), `${C.days} days`]);
     tiles.push([`${ATM} ${T('strike')}`, money(C.atm_strike), `${IV} ${pct1(C.atm_iv)}`]);
     tiles.push([T('expected move', 'Expected move'), F.isNum(C.expected_move_1sd) ? '±' + money(C.expected_move_1sd) : '—', `${pct1(C.expected_move_pct)} · ${T('standard deviation', '1σ')} by expiry`]);
@@ -140,13 +146,37 @@ SCRIPT = r"""
     if (C.next_ex_dividend) ev.push(`${T('ex-dividend date', 'ex-dividend')} ${F.esc(C.next_ex_dividend)}${C.ex_dividend_in_expiry ? ' (inside expiry)' : ''}`);
     tiles.push(['Events', (C.earnings_in_expiry || C.ex_dividend_in_expiry) ? 'inside expiry' : 'none inside expiry', ev.join(' · ') || 'no dated events']);
   } else {
-    tiles.push([T('spot', 'Spot'), money(TS.spot), sym]);
+    tiles.push(null);
     tiles.push([`Front ${ATM} ${IV}`, pct1(TS.front.atm_iv), `${F.esc(TS.front.expiry)} (${TS.front.days} days)`]);
     tiles.push([`Back ${ATM} ${IV}`, pct1(TS.back.atm_iv), `${F.esc(TS.back.expiry)} (${TS.back.days} days)`]);
     tiles.push([`${IV} slope / 30d`, F.isNum(TS.iv_slope_30d) ? F.pct(TS.iv_slope_30d, 2, true) : '—', `${T('term structure')}: ${F.esc(TS.iv_term_shape || '—')}`]);
   }
-  g('tiles').innerHTML = tiles.map(([k, v, d]) => `<div class="tile"><div class="k">${k}</div><div class="v">${v}</div><div class="d">${d}</div></div>`).join('');
-  F.armTerms(g('tiles'));
+  // every strike and breakeven the page names, and how far each sits from the price (level / price - 1)
+  const levels = [], seenLevel = new Set();
+  const addLevel = (label, v) => { if (!F.isNum(v) || v <= 0) return; const k = label + '|' + v; if (seenLevel.has(k)) return; seenLevel.add(k); levels.push({label, v}); };
+  if (C) { addLevel(`${ATM} ${T('strike')}`, C.atm_strike); addLevel(T('max pain', 'Max pain'), C.max_pain);
+    if (C.skew) { addLevel(`${T('skew', 'Skew')} put ${T('strike')}`, C.skew.otm_put_strike); addLevel(`${T('skew', 'Skew')} call ${T('strike')}`, C.skew.otm_call_strike); }
+    (C.top_open_interest || []).forEach(t => addLevel(`Top ${T('open interest')}: ${F.esc(t.type)}`, t.strike)); }
+  if (G) { addLevel(`Contract ${T('strike')}`, G.strike); addLevel(`Contract ${T('breakeven')}`, G.breakeven); }
+  (Array.isArray(D.legs) ? D.legs : []).filter(l => l && l.type !== 'stock').forEach(l => addLevel(`Leg: ${F.esc(l.side || 'long')} ${F.esc(l.type)} ${T('strike')}`, l.strike));
+  if (P) (P.breakevens || []).forEach(b => addLevel(`Strategy ${T('breakeven')}`, b));
+  levels.sort((a, b) => a.v - b.v);
+  if (levels.length) {
+    g('levels-card').hidden = false;
+    g('levels-sub').innerHTML = `Each ${T('strike')} and ${T('breakeven')} this page names, and how far the price would have to move to reach it. Option prices, ${T('greeks')}, ${T('implied volatility')} and the payoff stay as read at spot ${money(buildSpot)}.`;
+    F.help(g('levels-card'), {lead: 'How far the share price sits from each strike and breakeven on this page.',
+      sections: [{title: 'How the distance is worked out', html: F.flow([{label: 'level', value: money(levels[0].v)}, {op: '÷', label: 'price', value: money(buildSpot)}, {op: '−', label: 'one', value: '1'}, {op: '=', label: 'distance', value: F.pct(levels[0].v / buildSpot - 1, 1, true)}]) +
+        '<p>A positive distance is a level above the price, a negative one below it. Only this column moves with the price; the option figures elsewhere on the page were read with the chain.</p>'}]});
+  }
+  const drawLive = () => {
+    spot = F.livePrice(lsym, buildSpot);
+    g('tiles').innerHTML = tiles.map(t => t || spotTile()).map(([k, v, d]) => `<div class="tile"><div class="k">${k}</div><div class="v">${v}</div><div class="d">${d}</div></div>`).join('');
+    F.armTerms(g('tiles'));
+    if (levels.length) g('levels').innerHTML = `<table><thead><tr><th class="l">Level</th><th>Price</th><th>From spot</th></tr></thead><tbody>` +
+      levels.map(l => { const d = F.isNum(spot) && spot > 0 ? l.v / spot - 1 : null;
+        return `<tr><td class="l">${l.label}</td><td>${money(l.v)}</td><td class="${F.cls(d)}">${cell(d, 'dist', v => F.pct(v, 1, true))}</td></tr>`; }).join('') + '</tbody></table>';
+  };
+  PAGE.add({draw: drawLive});
   g('cone-h').innerHTML = T('expected move', 'Expected move');
   g('vol-h').innerHTML = `${T('implied volatility', 'Implied')} vs ${T('historical volatility', 'realized volatility')}`;
   g('chain-h').innerHTML = T('option chain', 'Chain');

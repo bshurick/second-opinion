@@ -52,7 +52,7 @@ BODY = """
 <div class="tiles" id="tiles"></div>
 {{SUMMARY}}
 <div class="grid2">
-<section class="card" id="headlines-card" data-static hidden><h2>Headlines</h2>
+<section class="card" id="headlines-card" data-edge="news" data-static hidden><h2>Headlines</h2>
   <p class="sub hl-totals" id="hl-totals"></p>
   <ul class="hl" id="headlines"></ul>
   <button type="button" class="chip" id="hl-more" hidden></button>

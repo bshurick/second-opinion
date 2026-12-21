@@ -154,6 +154,9 @@ LATER_CHANGES = [
     ('<section class="card" id="events-card" hidden>', '<section class="card" id="events-card" data-static hidden>'),
     ('<section class="card" id="compare-card" hidden>', '<section class="card" id="compare-card" data-static hidden>'),
     ('<section data-help="none" id="flags-section">', '<section data-help="none" id="flags-section" data-static>'),
+    # every page marks a card's kind: Headlines carry the amber news edge
+    ('<section class="card" id="headlines-card" data-static hidden>',
+     '<section class="card" id="headlines-card" data-edge="news" data-static hidden>'),
 ]
 
 

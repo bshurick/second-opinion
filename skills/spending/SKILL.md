@@ -143,7 +143,7 @@ Pick the case that matches the request.
 1. Run `spend.py month` and write its output to `DIR/spending.json` (DIR is the session scratchpad). Add `--items` when items are attached so the breakdown reflects them.
 2. Run `spend.py changes` for the same month, with the same `--items` choice, and write its output to `DIR/spending-changes.json`.
 3. Run `render.py --in DIR/spending.json --changes DIR/spending-changes.json --out DIR/spending.html`.
-4. Publish the HTML with the Artifact tool: icon receipt, description "Spending review for MONTH". Republish the same file path on later runs so the link stays stable.
+4. Show the page by the "Show the page" rule as `spending`; on `static`, publish the HTML with the Artifact tool: icon receipt, description "Spending review for MONTH". Republish the same file path on later runs so the link stays stable.
 5. Reply with the published-page format below.
 6. If the Artifact tool is not available in the session, follow the "No Artifact tool" rule: save the page with `local_page.py` and reply with the page format. The markdown fallback is the last resort.
 7. If Amazon, Costco, Target, a warehouse club, a grocery delivery or a pharmacy is a top merchant, say that an order history or receipt would break it down, and where it comes from. Offer once per merchant, not every time.
@@ -232,6 +232,7 @@ Searches, recurring, cash-flow and the other reports stay in markdown.
 - Never force items whose total is above the charge.
 - The user judges what to cut. Present the numbers and the trade-offs, and never say what to cut.
 - Flags come first in a month review, in either reply form.
+- **Show the page.** Run `${CLAUDE_PLUGIN_ROOT}/skills/get-started/scripts/live_server.py show --page NAME=PAGE.html --input NAME=RESULT.json` with the skill's Python, plus `--live NAME=SYMS` when the step names symbols. RESULT.json is the file the render step read. On `url`, give `url.NAME` as the page link; skip the Artifact tool. On `static`, publish as the step says and say why.
 - **No Artifact tool.** When the session has no Artifact tool, still render the page and skip only the publish step. Then run `"${SNAPTRADE_PY:-python3}" "${CLAUDE_PLUGIN_ROOT}/skills/get-started/scripts/local_page.py" --in PAGE.html` on the rendered file. It saves a standalone copy and opens it in the browser.
 - After `local_page.py`, reply with the page format and give its `path` where the artifact link goes. Write the markdown fallback only when no page was rendered or `local_page.py` exits non-zero.
 - Never provide buy, sell, or hold recommendations. If a user asks whether they should buy, sell, or hold a security, state clearly that you cannot make investment recommendations, then present relevant analysis they can use to make their own decision.
