@@ -56,6 +56,13 @@ import webbrowser
 from datetime import datetime, timezone
 from pathlib import Path
 
+# the server process: a start that stalls, even in the imports below, writes where it stalled to
+# server.log, which a failed start quotes (START_WAIT is 10 s; the dump comes at 6 s)
+_STALL_DUMP = sys.argv[1:2] == ["serve"]
+if _STALL_DUMP:
+    import faulthandler  # noqa: PLC0415
+    faulthandler.dump_traceback_later(6.0, exit=False)
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "lib"))
 
 from second_opinion import config, output  # noqa: E402
@@ -63,7 +70,7 @@ from second_opinion.errors import ApiError, InvalidInput  # noqa: E402
 
 USAGE = ("usage: live_server.py ensure|show --page NAME=FRAGMENT ... [--market-input F] [--brief-input F] "
          "[--input NAME=JSON] [--live NAME=SYM,SYM] [--no-open] | status | stop")
-START_WAIT = 5.0
+START_WAIT = 10.0  # a cold start on a busy machine (a CI runner) can take several seconds
 KINDS = ("market", "brief")  # pages with a kind of their own; any other name is a generic page
 _NAME = re.compile(r"^[a-z][a-z0-9_-]{0,31}$")  # as the server checks them
 _RESERVED = {"stream", "register", "chat"}
@@ -235,7 +242,12 @@ def _start() -> dict:
         if proc.poll() is not None:
             break
         time.sleep(0.05)
-    raise ApiError(f"the live server did not start within {START_WAIT:.0f} s (see {live / 'server.log'}){_log_tail(live / 'server.log')}",
+    hung = proc.poll() is None
+    if hung:   # a server that never answered is ended, not left to hold the port or the log
+        proc.kill()
+        proc.wait()
+    state = "; the process was still running and was ended" if hung else f"; the process exited with {proc.returncode}"
+    raise ApiError(f"the live server did not start within {START_WAIT:.0f} s{state} (see {live / 'server.log'}){_log_tail(live / 'server.log')}",
                    code="SERVER_START_FAILED", exit_code=5)
 
 
@@ -424,6 +436,9 @@ def serve(args: list[str]) -> int:
     with os.fdopen(fd, "w", encoding="utf-8") as fh:
         fh.write(json.dumps(state))
     os.chmod(_state_path(), 0o600)
+    if _STALL_DUMP:
+        import faulthandler
+        faulthandler.cancel_dump_traceback_later()
 
     def _term(signum, frame):  # shutdown() blocks until serve_forever returns, so not on this thread
         threading.Thread(target=server.shutdown, daemon=True).start()

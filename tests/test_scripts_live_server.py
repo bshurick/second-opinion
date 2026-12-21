@@ -341,3 +341,17 @@ def test_start_failure_quotes_the_server_log(env, mod, capsys, monkeypatch) -> N
     f, _ = _generic(env, "x")
     rc, out = run_json(mod, ["ensure", "--page", f"x={f}", "--no-open"], capsys)
     assert rc == 5 and "server log:" in out["error"] and len(out["error"]) < 1500
+
+
+def test_a_hung_start_says_so_and_ends_the_process(env, mod, capsys, monkeypatch) -> None:
+    hang = env / "hang.sh"
+    hang.write_text("#!/bin/sh\necho $$ > \"$(dirname \"$0\")/hang.pid\"\nexec sleep 30\n")
+    hang.chmod(0o755)
+    monkeypatch.setattr(mod.sys, "executable", str(hang))   # the server process never answers
+    monkeypatch.setattr(mod, "START_WAIT", 1.0)
+    f, _ = _generic(env, "x")
+    rc, out = run_json(mod, ["ensure", "--page", f"x={f}", "--no-open"], capsys)
+    assert rc == 5 and "still running" in out["error"]
+    pid = int((env / "hang.pid").read_text())
+    with pytest.raises(OSError):
+        os.kill(pid, 0)   # ended, not left behind
