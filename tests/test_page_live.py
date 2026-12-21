@@ -34,8 +34,8 @@ def _brief(summary: bool = False, history: bool = False) -> str:
         _sample("portfolio-brief-history.json") if history else None)
 
 
-def _live(fragment: str, holdings_as_of: str | None = None) -> str:
-    return page.live_document(fragment, stream_url=STREAM, built_at=BUILT, holdings_as_of=holdings_as_of)
+def _live(fragment: str, holdings_as_of: str | None = None, chat_url: str | None = None) -> str:
+    return page.live_document(fragment, stream_url=STREAM, built_at=BUILT, holdings_as_of=holdings_as_of, chat_url=chat_url)
 
 
 def _run(doc: str, tmp_path, probe: str, pre: str = "", budget: int = 6000):
@@ -424,3 +424,175 @@ def test_walkthrough_highlights_each_part_in_page_order(tmp_path) -> None:
     ys = [s["y"] for s in steps]
     assert ys == sorted(ys), list(zip(titles, ys))   # down the page, as arranged
     assert next(s for s in steps if s["title"] == "Kinds of card")["legend"]
+
+
+# chat ----------------------------------------------------------------------
+
+CHAT = "/tok/chat?page=market"
+PAGE_NOTE = "Answering from the page's data; the session that built it could not be resumed."
+# Stands in for the chat route: records each request on window.__req and answers a POST with window.__events as
+# server-sent events. With window.__hang the answer waits for a DELETE, then ends with the server's "Stopped." error.
+FETCH = (
+    "window.__req=[];window.__events=[{type:'done',mode:'session'}];"
+    "window.fetch=async(url,o={})=>{const m=o.method||'GET';__req.push({url:String(url),method:m,body:o.body||null,headers:o.headers||{}});"
+    "if(m==='DELETE'){if(window.__stop)window.__stop();return new Response(null,{status:204});}"
+    "const enc=new TextEncoder(),evs=window.__events,hang=window.__hang;"
+    "return new Response(new ReadableStream({async start(c){const put=e=>c.enqueue(enc.encode('data: '+JSON.stringify(e)+'\\n\\n'));"
+    "for(const e of evs){await new Promise(r=>setTimeout(r,5));put(e);}"
+    "if(hang){await new Promise(r=>{window.__stop=r;});put({type:'error',message:'Stopped.'});}c.close();}}),"
+    "{status:200,headers:{'Content-Type':'text/event-stream'}});};"
+)
+
+
+def _chat_doc(chat_url: str | None = CHAT) -> str:
+    return _live(_market(True), chat_url=chat_url)
+
+
+@requires_chrome
+def test_chat_bar_and_panel_copy(tmp_path) -> None:
+    probe = ("const i=document.getElementById('chat-input'),b=document.getElementById('chat-bar');"
+             "return {bar:!!b,text:b&&b.textContent,ph:i&&i.placeholder,disabled:i&&i.disabled,"
+             "panel:!!document.getElementById('chat-panel'),open:!!b&&!document.getElementById('chat-panel').hidden};")
+    r = _run(_chat_doc(), tmp_path, probe, FETCH)
+    assert r["bar"] and r["panel"] and not r["open"] and not r["disabled"]
+    assert r["ph"] == "Ask Claude about this page"
+    probe = "return {bar:!!document.getElementById('chat-bar'),panel:!!document.getElementById('chat-panel'),chat:'CHAT' in window};"
+    assert _run(_chat_doc(None), tmp_path, probe) == {"bar": False, "panel": False, "chat": False}
+    doc = _chat_doc(None)
+    assert "chat-bar" not in doc and "CHAT" not in doc
+
+
+@requires_chrome
+def test_double_click_on_a_card_opens_panel_about_it_unless_it_selected_text(tmp_path) -> None:
+    dbl = "n=>n.dispatchEvent(new MouseEvent('dblclick',{bubbles:true,cancelable:true}))"
+    panel = "!document.getElementById('chat-panel').hidden"
+    probe = (f"const dbl={dbl};const p=document.getElementById('pos-card');"
+             # a field and a button inside the card, as the cards with controls have
+             "const field=document.createElement('input'),btn=document.createElement('button');btn.textContent='x';p.append(field,btn);"
+             f"dbl(field);const a={panel};dbl(btn);const b={panel};"
+             # a double-click that selected a word (as the browser does before dblclick fires): no panel, the word stays selected
+             "const sub=p.querySelector('p.sub'),pick=n=>{const r=document.createRange();r.selectNodeContents(n);"
+             "getSelection().removeAllRanges();getSelection().addRange(r);};"
+             f"pick(sub);dbl(sub);const body={panel},kept=getSelection().toString().length>0;getSelection().removeAllRanges();"
+             # the card's background, and a chart inside a card, open the panel about that card
+             f"dbl(p);const bg={panel},bga=document.getElementById('chat-about').textContent;"
+             "document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));"
+             "const svg=document.querySelector('.card[id] svg'),sc=svg&&svg.closest('.card[id]');"
+             f"if(svg)dbl(svg);const ch={panel},cha=document.getElementById('chat-about').textContent,"
+             "chw=sc?'About: '+sc.querySelector('h2').textContent.split(' · ')[0].replace(/ⓘ/g,'').trim():null;"
+             "document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));"
+             "const h=p.querySelector('h2'),tip=h.title;"
+             f"dbl(h);const c={panel},about=document.getElementById('chat-about').textContent,"
+             "focused=document.activeElement&&document.activeElement.id;"
+             "document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));"
+             f"const d={panel};"
+             # a modal open: no panel from a double-click under it
+             "document.querySelector('#indices button[data-sym=\"^GSPC\"]').click();"
+             f"const ov=document.querySelector('.overlay .modal');dbl(ov.querySelector('p, h3, div')||ov);const e={panel};"
+             "return {field:!!field,btn:!!btn,a,b,body,kept,bg,bga,svg:!!svg,ch,cha,chw,tip,c,about,focused,d,e};")
+    r = _run(_chat_doc(), tmp_path, probe, FETCH)
+    assert r["field"] and r["btn"]
+    assert not r["a"] and not r["b"], "a double-click on a field or button opened the panel"
+    assert not r["body"] and r["kept"], "a double-click that selected a word opened the panel"
+    assert r["bg"] and r["bga"] == "About: Positioning", "a double-click on the card's background did not open it"
+    assert r["svg"] and r["ch"] and r["cha"] == r["chw"], "a double-click on a chart did not open the panel about its card"
+    assert r["tip"] == "Double-click to ask Claude about this card"
+    assert r["c"] and r["about"] == "About: Positioning" and r["focused"] == "chat-input"
+    assert not r["d"], "Esc did not close the panel"
+    assert not r["e"], "a double-click inside a modal opened the panel"
+
+
+@requires_chrome
+def test_send_streams_answer_as_escaped_text(tmp_path) -> None:
+    events = [{"type": "text", "text": "<img src=x onerror=alert(1)>"}, {"type": "text", "text": " **bold**\n\n- one\n- two"},
+              {"type": "done", "mode": "session"}]
+    probe = (f"window.__events={json.dumps(events)};CHAT.open('pos-card');await CHAT.send('What is crowded?');"
+             "const log=document.getElementById('chat-log'),q=__req[0];"
+             "return {imgs:log.querySelectorAll('img').length,strong:[...log.querySelectorAll('strong')].map(s=>s.textContent),"
+             "lis:[...log.querySelectorAll('li')].map(s=>s.textContent),text:log.textContent,method:q.method,url:q.url,"
+             "ctype:q.headers['Content-Type'],body:JSON.parse(q.body),stop:document.getElementById('chat-stop').hidden,"
+             "open:!document.getElementById('chat-panel').hidden};")
+    r = _run(_chat_doc(), tmp_path, probe, FETCH)
+    assert r["imgs"] == 0 and r["strong"] == ["bold"] and r["lis"] == ["one", "two"]
+    assert "<img src=x onerror=alert(1)>" in r["text"] and "What is crowded?" in r["text"]
+    assert r["method"] == "POST" and r["url"] == CHAT and r["ctype"] == "application/json"
+    assert r["body"] == {"question": "What is crowded?", "card": "pos-card", "new": True}
+    assert r["stop"] and r["open"]
+
+
+@requires_chrome
+def test_page_mode_note_and_error_and_stop(tmp_path) -> None:
+    events = [{"type": "status", "text": PAGE_NOTE}, {"type": "text", "text": "From the page."}, {"type": "done", "mode": "page"}]
+    probe = (f"window.__events={json.dumps(events)};await CHAT.send('q1');"
+             "const note=document.getElementById('chat-log').textContent;"
+             "window.__events=[{type:'error',message:'Chat needs the Claude app signed in.'}];await CHAT.send('q2');"
+             "const err=document.getElementById('chat-log').textContent;"
+             "window.__events=[{type:'text',text:'partial'}];window.__hang=true;const run=CHAT.send('q3');"
+             "await new Promise(r=>setTimeout(r,100));const stop=document.getElementById('chat-stop'),shown=!stop.hidden;stop.click();await run;"
+             "const del=__req.find(x=>x.method==='DELETE');"
+             "return {note,err,shown,del:del&&{url:del.url,ctype:del.headers['Content-Type']},hidden:stop.hidden,"
+             "last:document.getElementById('chat-log').lastElementChild.textContent,"
+             "news:__req.filter(x=>x.method==='POST').map(x=>JSON.parse(x.body).new)};")
+    r = _run(_chat_doc(), tmp_path, probe, FETCH)
+    assert PAGE_NOTE in r["note"] and "From the page." in r["note"]
+    assert "Chat needs the Claude app signed in." in r["err"]
+    assert r["shown"] and r["hidden"]
+    assert r["del"] == {"url": CHAT, "ctype": "application/json"}
+    assert "partial" in r["last"] and "Stopped." in r["last"]
+    assert r["news"] == [True, False, False]
+
+
+@requires_chrome
+def test_conversation_survives_reload(tmp_path) -> None:
+    pre = FETCH + "sessionStorage.setItem('loads', String(+(sessionStorage.getItem('loads') || 0) + 1));"
+    probe = ("if (sessionStorage.getItem('loads') === '1') { window.__events=[{type:'text',text:'Kept **answer**'},{type:'done',mode:'session'}];"
+             "await CHAT.send('kept question'); location.reload(); await new Promise(r => setTimeout(r, 5000)); }"
+             "const log=document.getElementById('chat-log'),kept=log.textContent,strong=log.querySelectorAll('strong').length;"
+             "document.getElementById('chat-new').click();const cleared=log.textContent,stored=JSON.stringify(sessionStorage);"
+             "await CHAT.send('fresh');return {kept,strong,cleared,stored,body:JSON.parse(__req[__req.length-1].body)};")
+    r = _run(_chat_doc(), tmp_path, probe, pre, budget=12000)
+    assert "kept question" in r["kept"] and "Kept answer" in r["kept"] and r["strong"] == 1
+    assert "kept question" not in r["cleared"] and "kept question" not in r["stored"]
+    assert r["body"]["new"] is True and r["body"]["question"] == "fresh"
+
+
+@requires_chrome
+def test_chat_off_when_server_gone(tmp_path) -> None:
+    # the stream fails three times at once: the live layer marks the server stopped
+    pre = FETCH + ("window.EventSource=class{static CLOSED=2;constructor(){this.readyState=0;let n=0;"
+                   "const t=setInterval(()=>{if(this.onerror)this.onerror();if(++n>=3)clearInterval(t);},10);}close(){}};")
+    probe = ("await new Promise(r=>setTimeout(r,200));const i=document.getElementById('chat-input');"
+             "i.value='hello';i.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true}));"
+             "await new Promise(r=>setTimeout(r,50));"
+             "return {msg:document.querySelector('#live-status [data-k=msg]').textContent,disabled:i.disabled,ph:i.placeholder,"
+             "bar:document.getElementById('chat-bar').textContent,posts:__req.length};")
+    r = _run(_chat_doc(), tmp_path, probe, pre)
+    assert r["msg"] == "Server stopped. Run the brief to restart."
+    assert r["disabled"] and r["ph"] == "Chat is off while the live server is off" and r["posts"] == 0
+
+
+@requires_chrome
+def test_double_click_on_the_headline_card_or_a_tile_opens_panel_about_it(tmp_path) -> None:
+    dbl = "n=>n.dispatchEvent(new MouseEvent('dblclick',{bubbles:true,cancelable:true}))"
+    panel = "!document.getElementById('chat-panel').hidden"
+    esc = "document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));"
+    probe = (f"const dbl={dbl},about=()=>document.getElementById('chat-about').textContent;"
+             "const head=document.querySelector('#summary-card .summary-head');"
+             f"dbl(head);const h={panel},ha=about(),htip=head.title;{esc}"
+             "const tile=document.querySelector('#tiles .tile'),k=tile.querySelector('.k'),v=tile.querySelector('.v');"
+             "const r0=document.createRange();r0.selectNodeContents(v);getSelection().removeAllRanges();getSelection().addRange(r0);"
+             f"dbl(v);const tv={panel};getSelection().removeAllRanges();"
+             f"dbl(tile);const tb={panel},tba=about();{esc}"
+             # tiles are redrawn as prices tick, so a tile label's tooltip is set when the pointer reaches it
+             "k.dispatchEvent(new MouseEvent('mouseover',{bubbles:true}));"
+             f"dbl(k);const tk={panel},ka=about(),ktip=k.title,label=k.textContent.trim();"
+             "await CHAT.send('Why?');const body=JSON.parse(__req.filter(r=>r.method==='POST').pop().body);"
+             "return {h,ha,htip,tv,tb,tba,tk,ka,ktip,label,card:body.card};")
+    r = _run(_chat_doc(), tmp_path, probe, FETCH)
+    assert r["h"] and r["ha"] == "About: Headline analysis"
+    assert r["htip"] == "Double-click to ask Claude about this card"
+    assert not r["tv"], "a double-click that selected a tile's number opened the panel"
+    assert r["tb"] and r["tba"] == "About: " + r["label"], "a double-click on a tile's background did not open it"
+    assert r["tk"] and r["label"] and r["ka"] == "About: " + r["label"]
+    assert r["ktip"] == "Double-click to ask Claude about this tile"
+    assert r["card"] == "tile:" + r["label"]

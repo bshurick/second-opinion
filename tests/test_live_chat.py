@@ -1,0 +1,558 @@
+"""Building blocks for the page chat: env, wrapper, argv, tool lists, stream parsing."""
+from __future__ import annotations
+
+import json
+import os
+import sys
+import types
+from fnmatch import fnmatchcase
+from pathlib import Path
+
+from second_opinion.live import chat
+
+LAUNCH_FLAGS = [
+    "-p", "--output-format", "stream-json", "--verbose", "--include-partial-messages",
+    "--permission-mode", "dontAsk", "--permission-prompts", "none", "--strict-mcp-config",
+]
+
+
+def test_child_env_drops_api_billing_keys():
+    env = {
+        "ANTHROPIC_API_KEY": "k", "ANTHROPIC_AUTH_TOKEN": "t",
+        "CLAUDE_CODE_USE_BEDROCK": "1", "CLAUDE_CODE_USE_VERTEX": "1",
+        "CLAUDECODE": "1", "CLAUDE_CODE_SESSION_ID": "s", "CLAUDE_CODE_MESSAGING_SOCKET": "/s",
+        "CLAUDE_CODE_MESSAGING_TOKEN": "t", "CLAUDE_CODE_ENTRYPOINT": "cli",
+        "PATH": "/bin", "HOME": "/h",
+    }
+    assert chat.child_env(env) == {"PATH": "/bin", "HOME": "/h"}
+
+
+def test_wrap_question_matches_the_spec_copy():
+    head = "Question from the market page built 2026-12-20 10:00 (live chat panel; answer briefly in plain language; read-only, take no actions): "
+    assert chat.wrap_question("market", "2026-12-20 10:00", "Why?", None) == head + "Why?"
+    assert chat.wrap_question("market", "2026-12-20 10:00", "Why?", "Positioning") == (
+        head + "About the Positioning card. Why?"
+    )
+
+
+def test_build_argv_session_fork_and_followup():
+    joined_allowed = ",".join(chat.allowed_tools(sys.executable, chat.PLUGIN_ROOT))
+    joined_denied = ",".join(chat.DISALLOWED_TOOLS)
+    fork = chat.build_argv("claude", resume="S1", fork=True, system_prompt=None)
+    follow = chat.build_argv("claude", resume="F1", fork=False, system_prompt=None)
+    page = chat.build_argv("claude", resume=None, fork=False, system_prompt="P")
+    assert fork[0] == "claude"
+    i = fork.index("--resume")
+    assert fork[i + 1] == "S1" and "--fork-session" in fork
+    assert follow[follow.index("--resume") + 1] == "F1" and "--fork-session" not in follow
+    assert "--resume" not in page
+    assert page[page.index("--append-system-prompt") + 1] == "P"
+    for argv in (fork, follow, page):
+        for flag in LAUNCH_FLAGS:
+            assert flag in argv
+        assert argv[argv.index("--allowedTools") + 1] == joined_allowed
+        assert argv[argv.index("--disallowedTools") + 1] == joined_denied
+
+
+def test_disallowed_tools_cover_every_action():
+    denied = chat.DISALLOWED_TOOLS
+    for needle in ("place-order.py", "cancel-order.py", "preview-order.py",
+                   "settings.py set", "live_server.py", "etrade-login.py", "git", "rm"):
+        assert any(needle in d for d in denied), needle
+    for exact in ("Edit", "Write", "NotebookEdit", "mcp__*"):
+        assert exact in denied
+    for allowed in chat.allowed_tools("python3", Path("/plug")):
+        for script in ("place-order.py", "cancel-order.py", "preview-order.py",
+                       "live_server.py", "etrade-login.py", "settings.py set"):
+            assert script not in allowed
+
+
+PY = "/opt/py/bin/python3"
+ROOT = Path("/plug")
+
+
+def _bash(patterns):
+    return [p[len("Bash("):-1] for p in patterns if p.startswith("Bash(")]
+
+
+def test_plugin_root_is_the_folder_holding_the_skills():
+    assert (chat.PLUGIN_ROOT / "skills" / "market-analysis" / "scripts" / "indices.py").is_file()
+    assert (chat.PLUGIN_ROOT / "lib" / "second_opinion" / "live" / "chat.py").is_file()
+
+
+def test_allowed_bash_rules_are_anchored_to_the_exact_script_command():
+    allowed = chat.allowed_tools(PY, ROOT)
+    bash = _bash(allowed)
+    assert bash and all(not b.startswith("*") for b in bash)
+    for skill, scripts in chat._READ_ONLY_SCRIPTS.items():
+        for script in scripts:
+            for py in (PY, "python3"):
+                assert f"{py} /plug/skills/{skill}/scripts/{script}.py*" in bash
+    assert "python3 /plug/skills/get-started/scripts/settings.py get*" in bash
+    assert f"{PY} /plug/skills/get-started/scripts/settings.py get*" in bash
+    for other in ("Read", "Grep", "Glob", "WebSearch", "WebFetch"):
+        assert other in allowed
+
+    def allows(cmd):
+        return any(fnmatchcase(cmd, b) for b in bash)
+
+    assert allows(f"{PY} /plug/skills/market-analysis/scripts/indices.py --json")
+    assert allows("python3 /plug/skills/market-analysis/scripts/flows.py")
+    # A prefix-smuggled command that merely ends in a read-only script path is not allowed.
+    assert not allows('python3 -c "print(1)" /plug/skills/market-analysis/scripts/flows.py')
+    assert not allows("sh -c x /plug/skills/market-analysis/scripts/flows.py")
+    assert not allows("python3 /elsewhere/skills/market-analysis/scripts/flows.py")
+
+
+WRITE_SCRIPTS = {
+    "watchlist": "watchlist", "watchlist ": "alerts", "trade-journal": "journal",
+    "get-started": "configure", "get-started ": "profile", "connect": "connect",
+    "connect ": "disconnect", "stock-screener": "picks", "personal-finance": "record-statement",
+    "statement-import": "import-csv", "spending": "import-spending", "statement-import ": "sync-broker",
+    "portfolio-analysis": "history_report", "portfolio-analysis ": "review_store",
+    "tax-aware": "plan_store", "real-estate": "case_store", "trade-review": "decision_store",
+    "get-started  ": "local_page",
+}
+
+
+def test_every_write_capable_script_is_denied_by_name():
+    deny = _bash(chat.DISALLOWED_TOOLS)
+
+    def denied(cmd):
+        return any(fnmatchcase(cmd, d) for d in deny)
+
+    for skill, script in WRITE_SCRIPTS.items():
+        for py in (PY, "python3"):
+            assert denied(f"{py} /plug/skills/{skill.strip()}/scripts/{script}.py add X"), script
+    for sub in ("set", "unset", "reset"):
+        assert denied(f"python3 /plug/skills/get-started/scripts/settings.py {sub} k v"), sub
+    # The reads stay allowed: no deny rule touches settings.py get or a read-only script.
+    assert not denied(f"{PY} /plug/skills/get-started/scripts/settings.py get depth")
+    for skill, scripts in chat._READ_ONLY_SCRIPTS.items():
+        for script in scripts:
+            assert not denied(f"{PY} /plug/skills/{skill}/scripts/{script}.py --json"), script
+    # Every denied write script exists in this plugin (no stale names).
+    for skill, script in WRITE_SCRIPTS.items():
+        assert (chat.PLUGIN_ROOT / "skills" / skill.strip() / "scripts" / f"{script}.py").is_file(), script
+
+
+def test_build_argv_uses_the_given_interpreter_and_root():
+    argv = chat.build_argv("claude", resume=None, fork=False, system_prompt=None, python=PY, root=ROOT)
+    assert argv[argv.index("--allowedTools") + 1] == ",".join(chat.allowed_tools(PY, ROOT))
+
+
+def test_script_hint_names_the_exact_form():
+    hint = chat.script_hint(PY, ROOT)
+    assert f"`{PY} /plug/skills/<skill>/scripts/<script>.py ARGS`" in hint
+    p = chat.page_prompt("market", "2026-12-20 10:00", ["/a/x.json"], python=PY, root=ROOT)
+    assert hint in p
+
+
+def test_page_prompt_names_page_time_and_paths():
+    p = chat.page_prompt("market", "2026-12-20 10:00", ["/a/x.json", "/a/y.json"])
+    for part in ("market", "2026-12-20 10:00", "/a/x.json", "/a/y.json"):
+        assert part in p
+
+
+def _ev(event):
+    return json.dumps({"type": "stream_event", "event": event})
+
+
+def test_parse_line_maps_stream_json():
+    p = chat.parse_line
+    assert p(json.dumps({"type": "system", "subtype": "init", "session_id": "abc"})) == [
+        {"type": "session", "id": "abc"}]
+    assert p(_ev({"type": "content_block_delta", "delta": {"type": "text_delta", "text": "Hel"}})) == [
+        {"type": "text", "text": "Hel"}]
+    assert p(_ev({"type": "content_block_start", "content_block": {"type": "tool_use", "name": "Read"}})) == [
+        {"type": "tool"}]
+    assert p(json.dumps({"type": "result", "is_error": False, "result": "done"})) == [
+        {"type": "result", "error": False, "message": ""}]
+    assert p(json.dumps({"type": "result", "is_error": True, "result": "No conversation found"})) == [
+        {"type": "result", "error": True, "message": "No conversation found"}]
+    assert p(json.dumps({"type": "result", "is_error": True, "result": None})) == [
+        {"type": "result", "error": True, "message": ""}]
+    assert p(json.dumps({"type": "stream_event", "event": "oops"})) == []
+    assert p(json.dumps({"type": "stream_event", "event": {"type": "content_block_delta", "delta": "x"}})) == []
+    assert p(json.dumps({"type": "stream_event",
+                         "event": {"type": "content_block_start", "content_block": 3}})) == []
+    assert p("not json") == []
+    assert p(json.dumps({"type": "assistant"})) == []
+
+
+def test_chat_store_round_trips_and_clears(tmp_path):
+    p = tmp_path / "sub" / "chat.json"
+    s = chat.ChatStore(p)
+    assert s.get("market") is None
+    s.set("market", "sid1", "session")
+    assert chat.ChatStore(p).get("market") == {"id": "sid1", "mode": "session"}
+    assert (p.stat().st_mode & 0o777) == 0o600
+    s.set("brief", "sid2", "page", "2026-12-20T09:00:00-05:00")
+    assert chat.ChatStore(p).get("brief") == {"id": "sid2", "mode": "page", "build": "2026-12-20T09:00:00-05:00"}
+    s.clear("market")
+    assert s.get("market") is None
+    assert chat.ChatStore(p).get("market") is None
+
+
+def test_chat_store_tolerates_a_corrupt_file(tmp_path):
+    p = tmp_path / "chat.json"
+    p.write_text("{not json")
+    s = chat.ChatStore(p)
+    assert s.get("market") is None
+    s.set("market", "x", "page")
+    assert chat.ChatStore(p).get("market") == {"id": "x", "mode": "page"}
+
+
+def _fake_run(stdout, returncode=0):
+    def run(argv, **kw):
+        assert argv[1:] == ["auth", "status"]
+        return types.SimpleNamespace(stdout=stdout, returncode=returncode)
+    return run
+
+
+def test_login_method_reads_auth_status():
+    ok = json.dumps({"loggedIn": True, "authMethod": "claude.ai"})
+    assert chat.login_method(run=_fake_run(ok)) == "claude.ai"
+    assert chat.login_method(run=_fake_run(json.dumps({"loggedIn": False}))) is None
+    assert chat.login_method(run=_fake_run(ok, returncode=1)) is None
+    assert chat.login_method(run=_fake_run("garbage")) is None
+
+    def boom(argv, **kw):
+        raise FileNotFoundError
+
+    assert chat.login_method(run=boom) is None
+
+
+# --- ChatRunner, against tests/fixtures/fake_claude.py ---
+
+import sys
+import threading
+import time
+from pathlib import Path
+
+import pytest
+
+FAKE = Path(__file__).parent / "fixtures" / "fake_claude.py"
+NOTE = "Answering from the page's data; the session that built it could not be resumed."
+
+
+def _init(sid):
+    return {"type": "system", "subtype": "init", "session_id": sid}
+
+
+def _text(t):
+    return {"type": "stream_event", "event": {"type": "content_block_delta",
+                                              "delta": {"type": "text_delta", "text": t}}}
+
+
+def _tool():
+    return {"type": "stream_event", "event": {"type": "content_block_start",
+                                              "content_block": {"type": "tool_use", "name": "Read"}}}
+
+
+def _result(error=False, message="ok"):
+    return {"type": "result", "is_error": error, "result": message}
+
+
+class Rig:
+    """A fake claude on disk, its script, its log, and a runner wired to them."""
+
+    def __init__(self, tmp_path, script, env=None, **runner_kw):
+        self.tmp = tmp_path
+        self.log = tmp_path / "calls.jsonl"
+        (tmp_path / "script.json").write_text(json.dumps(script))
+        self.claude = tmp_path / "claude"
+        self.claude.write_text(f'#!/bin/sh\nexec "{sys.executable}" "{FAKE}" "$@"\n')
+        self.claude.chmod(0o755)
+        self.store = chat.ChatStore(tmp_path / "chat.json")
+        self.logins = []
+        base = {"PATH": "/usr/bin:/bin", "FAKE_CLAUDE_SCRIPT": str(tmp_path / "script.json"),
+                "FAKE_CLAUDE_LOG": str(self.log)}
+        base.update(env or {})
+        runner_kw.setdefault("login", self._login)
+        self.runner = chat.ChatRunner(self.store, env=base, **runner_kw)
+        self.method = "claude.ai"
+
+    def _login(self, claude):
+        self.logins.append(claude)
+        return self.method
+
+    def page(self, session_id="S1"):
+        return chat.ChatPage(
+            name="market", built_at="2026-12-20 10:00", session_id=session_id,
+            session_cwd=str(self.tmp), claude_path=str(self.claude),
+            input_paths=["/d/market.html", "/d/market.json"], card_titles={"flows": "Flows"},
+        )
+
+    def ask(self, question="Why?", card=None, new=False, page=None):
+        events = []
+        self.runner.ask(page or self.page(), question, card, new, events.append)
+        return events
+
+    def calls(self):
+        if not self.log.exists():
+            return []
+        return [json.loads(line) for line in self.log.read_text().splitlines()]
+
+
+def _ends(events):
+    finals = [e for e in events if e["type"] in ("done", "error")]
+    assert len(finals) == 1 and events[-1] is finals[0], events
+    return finals[0]
+
+
+def test_first_question_forks_then_follow_up_resumes(tmp_path):
+    rig = Rig(tmp_path, {
+        "fork": {"lines": [_init("F1"), _text("Hel"), _text("lo"), _result()]},
+        "resume": {"lines": [_init("F1"), _tool(), _text("Again"), _result()]},
+    })
+    first = rig.ask(card="flows")
+    assert [e["text"] for e in first if e["type"] == "text"] == ["Hel", "lo"]
+    assert _ends(first) == {"type": "done", "mode": "session"}
+    assert rig.store.get("market") == {"id": "F1", "mode": "session", "build": "2026-12-20 10:00"}
+    second = rig.ask("And?")
+    assert {"type": "status", "text": "Looking something up…"} in second
+    assert _ends(second) == {"type": "done", "mode": "session"}
+    a, b = rig.calls()
+    assert a["argv"][a["argv"].index("--resume") + 1] == "S1" and "--fork-session" in a["argv"]
+    assert b["argv"][b["argv"].index("--resume") + 1] == "F1" and "--fork-session" not in b["argv"]
+    assert a["cwd"] == b["cwd"] == str(Path(tmp_path).resolve())
+    assert a["stdin"] == chat.wrap_question("market", "2026-12-20 10:00", "Why?", "Flows")
+    assert rig.logins == [str(rig.claude)]  # only before the chat session's first question
+
+
+def test_unresumable_session_falls_back_to_page_mode(tmp_path):
+    rig = Rig(tmp_path, {
+        "fork": {"lines": [_result(True, "No conversation found")], "exit": 1},
+        "fresh": {"lines": [_init("P1"), _text("From the page"), _result()]},
+    })
+    events = rig.ask()
+    kinds = [e["type"] for e in events]
+    assert events[0] == {"type": "status", "text": NOTE}
+    assert kinds[1:] == ["text", "done"]
+    assert events[-1] == {"type": "done", "mode": "page"}
+    assert rig.store.get("market") == {"id": "P1", "mode": "page", "build": "2026-12-20 10:00"}
+    second = rig.calls()[1]["argv"]
+    assert "--resume" not in second
+    prompt = second[second.index("--append-system-prompt") + 1]
+    assert "/d/market.html" in prompt and "/d/market.json" in prompt
+
+
+def test_page_without_a_session_id_runs_in_page_mode(tmp_path):
+    rig = Rig(tmp_path, {"fresh": {"lines": [_init("P1"), _text("x"), _result()]}})
+    events = rig.ask(page=rig.page(session_id=None))
+    assert events == [{"type": "text", "text": "x"}, {"type": "done", "mode": "page"}]
+    (call,) = rig.calls()
+    assert call["cwd"] == str(Path(chat.data_dir()).resolve())
+
+
+def test_first_text_timeout_retries_in_page_mode(tmp_path):
+    rig = Rig(tmp_path, {
+        "fork": {"sleep_before": 2, "lines": [_init("F1"), _text("late"), _result()]},
+        "fresh": {"lines": [_init("P1"), _text("quick"), _result()]},
+    }, first_text_s=0.5)
+    start = time.monotonic()
+    events = rig.ask()
+    assert time.monotonic() - start < 1.8
+    assert events[0] == {"type": "status", "text": NOTE}
+    assert {"type": "text", "text": "quick"} in events
+    assert {"type": "text", "text": "late"} not in events
+    assert _ends(events) == {"type": "done", "mode": "page"}
+
+
+def test_total_timeout_reports_an_error(tmp_path):
+    rig = Rig(tmp_path, {
+        "fresh": {"lines": [_init("P1"), _text("part"), {"sleep": 5}, _result()]},
+    }, total_s=1)
+    start = time.monotonic()
+    events = rig.ask(page=rig.page(session_id=None))
+    assert time.monotonic() - start < 3
+    assert events[0] == {"type": "text", "text": "part"}
+    end = _ends(events)
+    assert end["type"] == "error" and "1 second" in end["message"]
+
+
+def test_refuses_without_a_claude_ai_login(tmp_path):
+    rig = Rig(tmp_path, {})
+    rig.method = "apiKey"
+    events = rig.ask()
+    assert len(events) == 1 and events[0]["type"] == "error"
+    assert events[0]["message"] == (
+        "Chat needs the Claude app signed in with your claude.ai account; found apiKey. "
+        "Run claude auth login.")
+    rig.method = None
+    assert "found no login" in rig.ask()[0]["message"]
+    assert rig.calls() == []
+
+
+def test_child_never_sees_api_keys(tmp_path):
+    rig = Rig(tmp_path, {"fork": {"lines": [_init("F1"), _text("x"), _result()]}},
+              env={"ANTHROPIC_API_KEY": "x", "CLAUDE_CODE_USE_BEDROCK": "1", "KEEP_ME": "1"})
+    rig.ask()
+    (call,) = rig.calls()
+    assert "ANTHROPIC_API_KEY" not in call["env"] and "CLAUDE_CODE_USE_BEDROCK" not in call["env"]
+    assert "KEEP_ME" in call["env"]
+
+
+def _wait_for_call(rig, n=1):
+    deadline = time.monotonic() + 5
+    while len(rig.calls()) < n:
+        assert time.monotonic() < deadline, "fake claude never started"
+        time.sleep(0.02)
+
+
+def test_busy_and_cancel(tmp_path):
+    rig = Rig(tmp_path, {"fork": {"lines": [_init("F1"), _text("a"), {"sleep": 10}, _result()]}})
+    events = []
+    t = threading.Thread(target=rig.runner.ask, args=(rig.page(), "Why?", None, False, events.append))
+    t.start()
+    _wait_for_call(rig)
+    with pytest.raises(chat.Busy):
+        rig.ask()
+    start = time.monotonic()
+    assert rig.runner.cancel("market") is True
+    t.join(5)
+    assert not t.is_alive() and time.monotonic() - start < 2
+    assert _ends(events) == {"type": "error", "message": "Stopped."}
+    assert rig.runner.cancel("market") is False
+
+
+def test_broken_pipe_kills_the_process_and_releases_the_page(tmp_path):
+    rig = Rig(tmp_path, {
+        "fork": {"lines": [_init("F1"), _text("a"), {"sleep": 10}, _result()]},
+        "resume": {"lines": [_init("F1"), _text("b"), _result()]},
+    })
+
+    def emit(event):
+        raise BrokenPipeError
+
+    start = time.monotonic()
+    rig.runner.ask(rig.page(), "Why?", None, False, emit)
+    assert time.monotonic() - start < 2
+    assert _ends(rig.ask()) == {"type": "done", "mode": "session"}
+
+
+def test_garbage_and_early_exit_end_in_one_error(tmp_path):
+    rig = Rig(tmp_path, {"fresh": {"lines": ["oops"], "exit": 1}})
+    events = rig.ask(page=rig.page(session_id=None))
+    assert _ends(events)["type"] == "error"
+    assert [e["type"] for e in events] == ["error"]
+    (tmp_path / "script.json").write_text(json.dumps(
+        {"fresh": {"lines": [_init("P2"), _text("ok"), _result()]}}))
+    assert _ends(rig.ask(page=rig.page(session_id=None))) == {"type": "done", "mode": "page"}
+
+
+def test_new_drops_the_chat_session_and_forget_clears_it(tmp_path):
+    rig = Rig(tmp_path, {"fork": {"lines": [_init("F1"), _text("x"), _result()]},
+                         "resume": {"lines": [_init("F1"), _text("y"), _result()]}})
+    rig.ask()
+    rig.ask("Again", new=True)
+    assert "--fork-session" in rig.calls()[1]["argv"]
+    rig.runner.forget("market")
+    assert rig.store.get("market") is None
+
+
+def test_session_mode_is_told_how_to_run_scripts(tmp_path):
+    rig = Rig(tmp_path, {"fork": {"lines": [_init("F1"), _text("x"), _result()]}})
+    rig.ask()
+    (call,) = rig.calls()
+    argv = call["argv"]
+    assert argv[argv.index("--append-system-prompt") + 1] == chat.script_hint(sys.executable, chat.PLUGIN_ROOT)
+    assert call["stdin"] == chat.wrap_question("market", "2026-12-20 10:00", "Why?", None)
+
+
+def test_page_mode_prompt_says_how_to_run_scripts(tmp_path):
+    rig = Rig(tmp_path, {"fresh": {"lines": [_init("P1"), _text("x"), _result()]}})
+    rig.ask(page=rig.page(session_id=None))
+    argv = rig.calls()[0]["argv"]
+    assert chat.script_hint(sys.executable, chat.PLUGIN_ROOT) in argv[argv.index("--append-system-prompt") + 1]
+
+
+def test_slow_tool_work_after_the_session_starts_is_not_a_resume_failure(tmp_path):
+    rig = Rig(tmp_path, {
+        "fork": {"lines": [_init("F1"), {"sleep": 0.4}, _tool(), {"sleep": 0.4}, _tool(),
+                           {"sleep": 0.4}, _text("slow answer"), _result()]},
+        "fresh": {"lines": [_init("P1"), _text("page"), _result()]},
+    }, first_text_s=0.5)
+    events = rig.ask()
+    assert {"type": "status", "text": NOTE} not in events
+    assert {"type": "text", "text": "slow answer"} in events
+    assert _ends(events) == {"type": "done", "mode": "session"}
+    assert len(rig.calls()) == 1
+    assert rig.store.get("market") == {"id": "F1", "mode": "session", "build": "2026-12-20 10:00"}
+
+
+def test_an_error_after_the_session_starts_does_not_fall_back(tmp_path):
+    rig = Rig(tmp_path, {
+        "fork": {"lines": [_init("F1"), _result(True, "Overloaded")], "exit": 1},
+        "fresh": {"lines": [_init("P1"), _text("page"), _result()]},
+    })
+    events = rig.ask()
+    assert events == [{"type": "error", "message": "Overloaded"}]
+    assert len(rig.calls()) == 1
+    assert rig.store.get("market") == {"id": "F1", "mode": "session", "build": "2026-12-20 10:00"}
+
+
+def test_error_result_without_a_message_says_claude_could_not_answer(tmp_path):
+    rig = Rig(tmp_path, {"fresh": {"lines": [_init("P1"), _result(True, None)], "exit": 1}})
+    events = rig.ask(page=rig.page(session_id=None))
+    assert events == [{"type": "error", "message": "Claude could not answer."}]
+
+
+def test_a_stored_session_about_another_build_is_ignored(tmp_path):
+    rig = Rig(tmp_path, {"fork": {"lines": [_init("F2"), _text("x"), _result()]},
+                         "resume": {"lines": [_init("OLD"), _text("stale"), _result()]}})
+    rig.store.set("market", "OLD", "session", "2026-12-19 10:00")
+    events = rig.ask()
+    assert _ends(events) == {"type": "done", "mode": "session"}
+    (call,) = rig.calls()
+    assert call["argv"][call["argv"].index("--resume") + 1] == "S1" and "--fork-session" in call["argv"]
+    assert rig.logins == [str(rig.claude)]
+    assert rig.store.get("market") == {"id": "F2", "mode": "session", "build": "2026-12-20 10:00"}
+
+
+def _alive(pid):
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    return True
+
+
+def test_tool_grandchildren_die_even_when_claude_already_exited(tmp_path):
+    pidfile = tmp_path / "grandchild.pid"
+    rig = Rig(tmp_path, {"fresh": {"spawn": str(pidfile), "lines": [_init("P1"), _text("x"), _result()]}})
+    assert _ends(rig.ask(page=rig.page(session_id=None))) == {"type": "done", "mode": "page"}
+    pid = int(pidfile.read_text())
+    deadline = time.monotonic() + 3
+    while _alive(pid) and time.monotonic() < deadline:
+        time.sleep(0.05)
+    try:
+        assert not _alive(pid), "the tool grandchild outlived the answer"
+    finally:
+        if _alive(pid):
+            os.kill(pid, 9)
+
+
+def test_wrap_question_names_a_tile():
+    head = chat.wrap_question("market", "2026-12-20 10:00", "", None)
+    assert chat.wrap_question("market", "2026-12-20 10:00", "Why?", "S&P 500", kind="tile") == (
+        head + "About the S&P 500 tile. Why?"
+    )
+
+
+def test_tile_subject_is_cleaned_and_capped():
+    assert chat.subject("tile:S&P 500", {}) == ("S&P 500", "tile")
+    assert chat.subject("tile:  10y\n  yield ", {}) == ("10y yield", "tile")
+    assert chat.subject("tile:" + "x" * 100, {}) == ("x" * 40, "tile")
+    assert chat.subject("tile:   ", {}) is None
+    assert chat.subject("pos-card", {"pos-card": "Positioning"}) == ("Positioning", "card")
+    assert chat.subject("nope", {"pos-card": "Positioning"}) is None
+    assert chat.subject(None, {}) is None
+
+
+def test_a_tile_question_reaches_claude_about_the_tile(tmp_path):
+    rig = Rig(tmp_path, {"fork": {"lines": [_init("F1"), _text("Hi"), _result()]}})
+    _ends(rig.ask(card="tile:S&P 500"))
+    (a,) = rig.calls()
+    assert a["stdin"] == chat.wrap_question("market", "2026-12-20 10:00", "Why?", "S&P 500", kind="tile")

@@ -214,3 +214,22 @@ def test_second_ensure_with_open_tab_does_not_open_another(env, mod, capsys, mon
         assert json.loads(line[6:]) == {"reload": True}
     finally:
         stream.close()
+
+
+def test_ensure_sends_the_session_fields(env, mod, capsys, monkeypatch) -> None:
+    sent = []
+    monkeypatch.setattr(mod, "_running", lambda: {"pid": 1, "port": 1, "token": "t", "code": mod._code_digest()})
+    monkeypatch.setattr(mod, "_post_register", lambda st, body: sent.append(body) or {"ok": True})
+    monkeypatch.setattr(mod.shutil, "which", lambda name: "/opt/bin/claude" if name == "claude" else None)
+    monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", "sess-42")
+    monkeypatch.chdir(env)
+    f, i = _brief(env, "s")
+    rc, _ = run_json(mod, ["ensure", "--page", f"brief={f}", "--brief-input", str(i), "--no-open"], capsys)
+    assert rc == 0
+    assert sent[0]["session_id"] == "sess-42"
+    assert sent[0]["session_cwd"] == os.getcwd()
+    assert sent[0]["claude_path"] == "/opt/bin/claude"
+
+    monkeypatch.delenv("CLAUDE_CODE_SESSION_ID")
+    rc, _ = run_json(mod, ["ensure", "--page", f"brief={f}", "--brief-input", str(i), "--no-open"], capsys)
+    assert rc == 0 and "session_id" not in sent[1]

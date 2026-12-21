@@ -1,5 +1,27 @@
 # Changelog
 
+## 1.26.0
+
+- live pages: ask Claude about the page without leaving it. A bar at the bottom of every live page
+  reads "Ask Claude about this page", and a double-click on a card or a top tile (its heading, its
+  background, a chart) opens the same chat panel about it. A double-click that selects a word or
+  number leaves it selected to copy. Answers stream into
+  the panel, with Stop and New chat buttons, and a reload keeps the conversation.
+- the chat runs on the Claude Code login, not API credits. It continues from a copy of the
+  session that built the page, so it knows the analysis behind it. When that session can't be resumed, it answers
+  from the page's own data files and says so. Before the first question it checks that `claude`
+  is signed in with a claude.ai account and refuses otherwise. It drops any `ANTHROPIC_API_KEY`
+  or Bedrock and Vertex settings from the environment.
+- the chat is read-only. It can read files, search the web and run the read-only analysis
+  scripts, each only in its exact form (`python3 <plugin>/skills/<skill>/scripts/<script>.py`).
+  It cannot edit files, use connectors, or run the order, cancel, preview, login, live-server or
+  `settings.py set` scripts, or any script that saves data (watchlist, journal, picks, imports,
+  profile, connections and the like), even if your own settings allow them. Questions run
+  one at a time per page, up to 4,000 characters, and stop after 5 minutes.
+- scripts: `live_server.py ensure` now records the Claude Code session, working folder and
+  `claude` path with each page, and the live server adds a chat route. The chat is off while the
+  live server is off.
+
 ## 1.25.0
 
 - live pages, on by default: the market-analysis and portfolio-analysis pages open in a local app

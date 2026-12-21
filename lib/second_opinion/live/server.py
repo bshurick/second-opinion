@@ -20,10 +20,11 @@ from pathlib import Path
 from typing import Any, Callable, Literal
 from urllib.parse import parse_qs, urlsplit
 
-from second_opinion import market
+from second_opinion import config, market
 from second_opinion import page as page_mod
 from second_opinion.brokers import router
 from second_opinion.live import clock, derive
+from second_opinion.live.chat import Busy, ChatPage, ChatRunner, ChatStore
 
 log = logging.getLogger(__name__)
 
@@ -37,7 +38,13 @@ HEARTBEAT = 25  # seconds between ": ping" comment lines on an idle stream
 MAX_BODY = 64 * 1024
 OFF_SESSION = ("BTC-USD", "DX-Y.NYB", "GC=F", "CL=F", "^VIX", "^VIX3M")
 _NAME = re.compile(r"^[a-z][a-z0-9_-]{0,31}$")
-_RESERVED = {"stream", "register"}
+_RESERVED = {"stream", "register", "chat"}
+MAX_QUESTION = 4000  # characters in one chat question
+_CARD_TAG = re.compile(r"<(?:section|div)\b([^>]*)>", re.I)
+_CARD_CLASS = re.compile(r"""\bclass\s*=\s*["']card(?:\s[^"']*)?["']""", re.I)
+_CARD_ID = re.compile(r"""\bid\s*=\s*["']([^"']+)["']""", re.I)
+_H2 = re.compile(r"<h2\b[^>]*>(.*?)</h2>", re.I | re.S)
+_TAG = re.compile(r"<[^>]+>")
 
 
 @dataclass
@@ -47,6 +54,26 @@ class Page:
     kind: Literal["market", "brief"]
     input_path: Path
     built_at: datetime
+    session_id: str | None = None  # the Claude Code session that built the page
+    session_cwd: str | None = None  # that session's working directory
+    claude_path: str | None = None  # the claude CLI that session ran
+
+
+def card_titles(fragment: str) -> dict[str, str]:
+    """Each card's id mapped to its first <h2> title, as plain text, or its name in CHAT_NAMED_CARDS."""
+    cards = [(m, _CARD_ID.search(m.group(1))) for m in _CARD_TAG.finditer(fragment)
+             if _CARD_CLASS.search(m.group(1))]
+    out: dict[str, str] = {}
+    for i, (m, ident) in enumerate(cards):
+        if ident is None:
+            continue
+        end = cards[i + 1][0].start() if i + 1 < len(cards) else len(fragment)
+        h2 = _H2.search(fragment, m.end(), end)
+        title = " ".join(html.unescape(_TAG.sub("", h2.group(1))).split()) if h2 else ""
+        title = title or page_mod.CHAT_NAMED_CARDS.get(ident.group(1), "")
+        if title:
+            out.setdefault(ident.group(1), title)
+    return out
 
 
 def _parse_time(value: Any) -> datetime:
@@ -97,12 +124,14 @@ class LiveApp:
         quotes: Callable[[list[str], Any, dict], dict] = market.live_quotes,
         hub_loader: Callable[[], Any] = router.try_load,
         prev_loader: Callable[..., dict] = market.previous_closes,
+        chat: ChatRunner | None = None,
     ):
         self.token = token
         self.now = now
         self.quotes = quotes
         self.hub_loader = hub_loader
         self.prev_loader = prev_loader
+        self.chat = chat if chat is not None else ChatRunner(ChatStore(config.data_dir() / "live" / "chat.json"))
         self.heartbeat = HEARTBEAT
         self._lock = threading.Lock()
         self._pages: dict[str, _Entry] = {}
@@ -121,6 +150,10 @@ class LiveApp:
     def register(self, page: Page) -> dict:
         """Add or replace a page. A replaced page's open streams get ``{"reload": true}`` so its tabs load the new build.
 
+        A kept chat session about another build of the page is dropped (with any running question); one about this
+        same build (the page re-registered after a server restart) is kept, though a replaced page's running
+        question still stops.
+
         Returns ``{"replaced": bool, "connected": <open streams on that page before the reload>}``.
         """
         entry = _load(page)
@@ -133,6 +166,11 @@ class LiveApp:
                 for q in subs:
                     q.put({"reload": True})
             connected = len(subs)
+        kept, build = self.chat.stored_build(page.name)
+        if kept and build != page.built_at.isoformat():
+            self.chat.forget(page.name)
+        elif replaced:
+            self.chat.cancel(page.name)
         self._wake.set()
         return {"replaced": replaced, "connected": connected}
 
@@ -395,6 +433,7 @@ def _handler(app: LiveApp):
             doc = page_mod.live_document(
                 fragment, stream_url=f"/{app.token}/stream?page={p.name}",
                 built_at=p.built_at.isoformat(), holdings_as_of=holdings, every=SESSION_EVERY,
+                chat_url=f"/{app.token}/chat?page={p.name}",
             )
             self._send(200, doc, "text/html; charset=utf-8")
 
@@ -432,6 +471,8 @@ def _handler(app: LiveApp):
 
         def do_POST(self):
             r = self._route()
+            if r is not None and r[0] == "chat":
+                return self._chat((r[1].get("page") or [""])[0])
             if r is None or r[0] != "register":
                 return self._not_found()
             try:
@@ -449,9 +490,99 @@ def _handler(app: LiveApp):
                     pg = Page(body["name"], fragment, body["kind"], inp, _parse_time(body["built_at"]))
                 else:
                     pg = page_from_input(body["name"], body["kind"], fragment, inp)
+                for key in ("session_id", "session_cwd", "claude_path"):
+                    value = body.get(key)
+                    if value is not None and not isinstance(value, str):
+                        raise ValueError(f"{key} must be a string")
+                    setattr(pg, key, value or None)
                 result = app.register(pg)
             except (KeyError, TypeError, ValueError, OSError) as exc:
                 return self._send(400, f"bad page: {exc}")
             self._send(200, json.dumps({"ok": True, "pages": app.pages(), **result}), "application/json")
+
+        # chat --------------------------------------------------------------
+        def _chat_entry(self, name: str) -> _Entry | None:
+            """The page a chat request names, after the origin and type checks; None when a reply was sent."""
+            with app._lock:
+                entry = app._pages.get(name)
+            if entry is None:
+                self._not_found()
+                return None
+            origin = self.headers.get("Origin") or ""
+            ctype = (self.headers.get("Content-Type") or "").split(";")[0].strip().lower()
+            if origin != f"http://{HOST}:{self.server.server_address[1]}" or ctype != "application/json":
+                self._send(403, "forbidden")
+                return None
+            return entry
+
+        def _chat(self, name: str) -> None:
+            entry = self._chat_entry(name)
+            if entry is None:
+                return
+            try:
+                length = int(self.headers.get("Content-Length") or "")
+            except ValueError:
+                return self._send(411, "length required")
+            if length < 0 or length > MAX_BODY:
+                return self._send(413, "body too large")
+            try:
+                body = json.loads(self.rfile.read(length) or b"{}")
+                question, card, new = body["question"], body.get("card"), bool(body.get("new"))
+                if not isinstance(question, str) or not question.strip():
+                    raise ValueError("question must be a non-empty string")
+                if card is not None and not isinstance(card, str):
+                    raise ValueError("card must be a string or null")
+            except (KeyError, TypeError, ValueError, AttributeError) as exc:
+                return self._send(400, f"bad question: {exc}")
+            if len(question) > MAX_QUESTION:
+                return self._send(413, f"question longer than {MAX_QUESTION} characters")
+
+            p = entry.page
+            try:
+                titles = card_titles(Path(p.fragment_path).read_text(encoding="utf-8"))
+            except OSError:
+                titles = {}
+            page = ChatPage(
+                name=p.name, built_at=p.built_at.isoformat(), session_id=p.session_id,
+                session_cwd=p.session_cwd, claude_path=p.claude_path or "claude",
+                input_paths=[str(p.fragment_path), str(p.input_path)], card_titles=titles,
+            )
+            started = False
+
+            def emit(ev: dict) -> None:   # a closed tab raises BrokenPipeError here, and the runner stops
+                nonlocal started
+                if not started:
+                    self.send_response(200)
+                    self.send_header("Content-Type", "text/event-stream")
+                    self.send_header("Cache-Control", "no-store")
+                    self.end_headers()
+                    started = True
+                self._event(ev)
+
+            try:
+                app.chat.ask(page, question, card, new, emit)
+            except Busy:
+                if not started:
+                    self._send(409, "a question is already running for this page")
+            except (BrokenPipeError, ConnectionResetError):
+                pass
+            except Exception as exc:  # noqa: BLE001 — any failure ends the answer with an error event
+                log.exception("chat failed for %s", name)
+                if not started:
+                    return self._send(500, "chat failed")
+                try:
+                    self._event({"type": "error", "message": f"The chat failed: {exc}"})
+                except (BrokenPipeError, ConnectionResetError):
+                    pass
+
+        def do_DELETE(self):
+            r = self._route()
+            if r is None or r[0] != "chat":
+                return self._not_found()
+            name = (r[1].get("page") or [""])[0]
+            if self._chat_entry(name) is None:
+                return
+            cancelled = app.chat.cancel(name)
+            self._send(200, json.dumps({"ok": True, "cancelled": cancelled}), "application/json")
 
     return Handler

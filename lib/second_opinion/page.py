@@ -809,7 +809,8 @@ LIVE_JS = r"""
     src.onopen = () => { fails = 0; };
     src.onmessage = m => { fails = 0; let ev; try { ev = JSON.parse(m.data); } catch (err) { return; } apply(ev); if (frozen) src.close(); };
     src.onerror = () => { fails += 1;
-      if (fails >= 3) { src.close(); say('Server stopped. Run the brief to restart.'); return; }
+      if (fails >= 3) { src.close(); say('Server stopped. Run the brief to restart.');
+        window.LIVE_GONE = true; document.dispatchEvent(new Event('fa:server-gone')); return; }
       say('Disconnected, retrying');
       if (src.readyState === EventSource.CLOSED) setTimeout(connect, 3000); }; };
   window.LIVE = {apply};
@@ -818,15 +819,203 @@ LIVE_JS = r"""
 """
 
 
-def live_document(fragment: str, *, stream_url: str, built_at: str, holdings_as_of: str | None, every: int = 15) -> str:
+# The chat panel: only ``live_document`` with a ``chat_url`` adds it. It asks Claude through the live server, which
+# answers in server-sent events in the POST response body.
+CHAT_CSS = """
+body:has(#chat-bar){padding-bottom:84px}
+.chat-bar{position:fixed;left:50%;bottom:14px;transform:translateX(-50%);z-index:15;display:flex;align-items:flex-end;gap:6px;
+ width:min(300px,calc(100vw - 24px));padding:5px 6px 5px 14px;background:var(--surface);border:1px solid var(--ring);border-radius:20px;
+ box-shadow:0 4px 18px rgba(0,0,0,.14);transition:width .18s ease-out}
+.chat-bar:hover,.chat-bar:focus-within,.chat-bar.open{width:min(680px,calc(100vw - 24px))}
+.chat-bar textarea{flex:1;min-width:0;font:inherit;color:var(--ink);background:transparent;border:0;outline:0;resize:none;
+ padding:5px 0;max-height:132px;line-height:1.4}
+.chat-bar textarea::placeholder{color:var(--muted)}
+.chat-bar textarea:disabled{cursor:not-allowed}
+.chat-bar button{font:inherit;font-size:12.5px;border:1px solid var(--s1);color:var(--ink);background:var(--surface);border-radius:999px;padding:4px 12px;cursor:pointer;white-space:nowrap}
+.chat-bar button:disabled{opacity:.45;cursor:not-allowed}
+.chat-bar.off{border-style:dashed;box-shadow:none}
+.chat-panel{position:fixed;left:50%;bottom:64px;transform:translateX(-50%);z-index:15;width:min(680px,calc(100vw - 24px));max-height:min(60vh,560px);
+ display:flex;flex-direction:column;background:var(--surface);color:var(--ink);border:1px solid var(--ring);border-top:3px solid var(--s1);
+ border-radius:8px;box-shadow:0 12px 40px rgba(0,0,0,.28);animation:fa-chat-up .16s ease-out}
+@keyframes fa-chat-up{from{transform:translate(-50%,12px);opacity:0}to{transform:translate(-50%,0);opacity:1}}
+.chat-head{display:flex;align-items:center;gap:8px;padding:8px 10px 8px 14px;border-bottom:1px solid var(--grid);font-size:12.5px;color:var(--ink2)}
+.chat-head .t{font-weight:600;color:var(--ink)}.chat-head .sp{flex:1}
+.chat-ctx{display:inline-flex;align-items:center;gap:4px;border:1px solid var(--grid);border-radius:999px;padding:1px 4px 1px 9px;max-width:50%;overflow:hidden}
+.chat-ctx span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.chat-head button{font:inherit;font-size:12px;color:var(--ink2);background:transparent;border:1px solid transparent;border-radius:999px;padding:2px 8px;cursor:pointer}
+.chat-head button:hover{border-color:var(--grid);color:var(--ink)}
+.chat-ctx button{padding:0 5px}
+.chat-log{overflow-y:auto;padding:10px 14px;display:flex;flex-direction:column;gap:10px;font-size:13.5px;overscroll-behavior:contain}
+.chat-log:empty::before{content:"Ask about any figure, card or term on this page. Answers are read-only: Claude looks things up but takes no actions.";color:var(--muted);font-size:12.5px}
+.chat-msg p{margin:0 0 6px}.chat-msg p:last-child{margin-bottom:0}.chat-msg ul{margin:0 0 6px;padding-left:20px}
+.chat-msg.q{align-self:flex-end;max-width:85%;background:color-mix(in oklab,var(--s1) 12%,var(--surface));border:1px solid color-mix(in oklab,var(--s1) 30%,var(--ring));
+ border-radius:10px 10px 2px 10px;padding:6px 10px;white-space:pre-wrap}
+.chat-msg.q .about{display:block;font-size:11px;color:var(--muted);white-space:normal}
+.chat-msg .note{font-size:12px;color:var(--warn);margin:0 0 4px}
+.chat-msg .status{font-size:12px;color:var(--muted);font-style:italic}
+.chat-msg .err{color:var(--down);font-size:12.5px}
+.chat-foot{display:flex;justify-content:flex-end;padding:0 10px 8px}
+.chat-foot button{font:inherit;font-size:12px;border:1px solid var(--down);color:var(--down);background:var(--surface);border-radius:999px;padding:3px 12px;cursor:pointer}
+@media (max-width:600px){.chat-bar,.chat-bar:hover,.chat-bar:focus-within,.chat-bar.open{left:8px;right:8px;width:auto;transform:none;bottom:8px}
+ .chat-panel{left:0;right:0;width:auto;transform:none;bottom:56px;border-radius:8px 8px 0 0;max-height:70vh;animation:none}}
+@media (prefers-reduced-motion: reduce){.chat-panel{animation:none}.chat-bar{transition:none}}
+"""
+
+CHAT_HTML = (
+    '<div class="chat-panel" id="chat-panel" role="dialog" aria-label="Ask Claude" hidden>'
+    '<div class="chat-head"><span class="t">Ask Claude</span>'
+    '<span class="chat-ctx" hidden><span id="chat-about"></span><button type="button" id="chat-unabout" aria-label="Clear the card">×</button></span>'
+    '<span class="sp"></span><button type="button" id="chat-new">New chat</button>'
+    '<button type="button" id="chat-close" aria-label="Close">×</button></div>'
+    '<div class="chat-log" id="chat-log" aria-live="polite"></div>'
+    '<div class="chat-foot"><button type="button" id="chat-stop" hidden>Stop</button></div></div>'
+    '<div class="chat-bar" id="chat-bar"><textarea id="chat-input" rows="1" maxlength="4000" '
+    'placeholder="Ask Claude about this page" aria-label="Ask Claude about this page"></textarea>'
+    '<button type="button" id="chat-send">Ask</button></div>'
+)
+
+# Cards whose heading is not an <h2>: the chat names them by this title, on the page and to Claude.
+CHAT_NAMED_CARDS = {"summary-card": "Headline analysis"}
+
+CHAT_JS = r"""
+(() => {
+  const C = window.LIVE_CONFIG || {}, url = C.chat_url, $ = id => document.getElementById(id);
+  const bar = $('chat-bar'), input = $('chat-input'), panel = $('chat-panel'), log = $('chat-log'), stopBtn = $('chat-stop'),
+    about = $('chat-about'), ctx = about && about.parentElement, sendBtn = $('chat-send');
+  if (!url || !bar || !panel) return;
+  const ON = 'Ask Claude about this page', OFF = 'Chat is off while the live server is off';
+  const NOTE = "Answering from the page's data; the session that built it could not be resumed.";
+  const KEY = 'fa-chat:' + url;
+  // msgs: {q, about} questions and {a, note, error, status} answers; kept per page so a reload keeps the conversation
+  let msgs = [], card = null, busy = false, off = false, reader = null;
+  try { msgs = JSON.parse(sessionStorage.getItem(KEY) || '[]'); if (!Array.isArray(msgs)) msgs = []; } catch (err) { msgs = []; }
+  const save = () => { try { sessionStorage.setItem(KEY, JSON.stringify(msgs)); } catch (err) { /* storage full or off */ } };
+  const el = (tag, cls, text) => { const n = document.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; };
+  // Markdown-lite, all text nodes: **bold**, "- " lists, blank-line paragraphs. Nothing in an answer becomes markup.
+  const inline = (parent, text) => { text.split(/\*\*(.+?)\*\*/s).forEach((part, i) => {
+    if (part) parent.append(i % 2 ? el('strong', null, part) : document.createTextNode(part)); }); };
+  const md = (parent, text) => { text.replace(/\r/g, '').split(/\n[ \t]*\n/).forEach(block => {
+    let p = null, ul = null;
+    block.split('\n').forEach(line => { const li = /^\s*[-*•]\s+(.*)$/.exec(line);
+      if (li) { p = null; if (!ul) { ul = el('ul'); parent.append(ul); } const n = el('li'); inline(n, li[1]); ul.append(n); return; }
+      ul = null; if (!line.trim()) return;
+      if (p) p.append(el('br')); else { p = el('p'); parent.append(p); } inline(p, line); }); }); };
+  const view = m => { const n = el('div', 'chat-msg ' + ('q' in m ? 'q' : 'a'));
+    if ('q' in m) { if (m.about) n.append(el('span', 'about', 'About: ' + m.about)); n.append(document.createTextNode(m.q)); return n; }
+    if (m.note) n.append(el('p', 'note', m.note));
+    if (m.a) md(n, m.a);
+    if (m.status) n.append(el('p', 'status', m.status));
+    if (m.error) n.append(el('p', 'err', m.error));
+    return n; };
+  const draw = () => { log.replaceChildren(...msgs.map(view)); log.scrollTop = log.scrollHeight; };
+  const redrawLast = () => { const last = log.lastElementChild, n = view(msgs[msgs.length - 1]);
+    if (last) last.replaceWith(n); else log.append(n); log.scrollTop = log.scrollHeight; };
+  const sync = () => { input.disabled = off; sendBtn.disabled = off || busy; input.placeholder = off ? OFF : ON;
+    bar.classList.toggle('off', off); bar.title = off ? OFF : ''; stopBtn.hidden = !busy;
+    bar.classList.toggle('open', !panel.hidden); };
+  // A card's title is its first heading's own text, as the server reads it from the page as built: without the ⓘ
+  // button, the chips the live layer adds, or the " · report of …" a draw appends.
+  const NAMES = C.chat_names || {};
+  // A stat tile is asked about by its label, sent as "tile:<label>"; tiles are drawn after load, so the server cannot name them.
+  const TILE = 'tile:', tileLabel = k => k.textContent.split(/\s+/).join(' ').trim();
+  const titleOf = c => { if (c && NAMES[c.id]) return NAMES[c.id];
+    const h = c && (c.querySelector(':scope > h2') || c.querySelector('h2')); if (!h) return null; const t = h.cloneNode(true);
+    t.querySelectorAll('button, .live-chip, .static-chip').forEach(x => x.remove()); return t.textContent.split(' · ')[0].trim() || null; };
+  const subjectOf = id => { if (!id) return null; if (id.startsWith(TILE)) return id.slice(TILE.length) || null;
+    const c = document.getElementById(id); return c && c.classList.contains('card') ? titleOf(c) : null; };
+  const setCard = id => { const t = subjectOf(id);
+    card = t ? id : null; about.textContent = t ? 'About: ' + t : ''; ctx.hidden = !t; };
+  const grow = () => { input.style.height = 'auto'; input.style.height = Math.min(input.scrollHeight, 132) + 'px'; };
+  const open = id => { if (id !== undefined) setCard(id); panel.hidden = false; draw(); sync(); if (!off) input.focus(); };
+  const close = () => { panel.hidden = true; sync(); };
+  const fail = status => ({409: 'A question is already running for this page. Wait for it, or press Stop.',
+    413: 'That question is over 4,000 characters. Shorten it and ask again.',
+    403: 'The live server refused the question.', 404: 'The live server no longer has this page. Run the brief again.'})[status]
+    || `The live server could not answer (HTTP ${status}).`;
+  const send = async text => { text = (text || '').trim(); if (!text || busy || off) return;
+    const fresh = !msgs.some(m => 'q' in m);   // a cleared or empty conversation starts a new chat session
+    msgs.push({q: text, about: subjectOf(card)});
+    const ans = {a: '', note: null, error: null, status: null}; msgs.push(ans);
+    busy = true; panel.hidden = false; draw(); sync(); save();
+    let ended = false;
+    const end = () => { ended = true; ans.status = null; };
+    try {
+      const res = await fetch(url, {method: 'POST', headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({question: text, card, new: fresh})});
+      if (!res.ok || !res.body) { end(); ans.error = fail(res.status); }
+      else {
+        reader = res.body.getReader(); const dec = new TextDecoder(); let buf = '';
+        const handle = ev => { if (!ev || typeof ev !== 'object') return;
+          if (ev.type === 'text') { ans.a += String(ev.text || ''); ans.status = null; }
+          else if (ev.type === 'status') { const t = String(ev.text || ''); if (t === NOTE) ans.note = NOTE; else ans.status = t; }
+          else if (ev.type === 'done') { end(); if (ev.mode === 'page' && !ans.note && !msgs.slice(0, -1).some(m => m.note)) ans.note = NOTE; }
+          else if (ev.type === 'error') { end(); ans.error = String(ev.message || 'The answer failed.'); }
+          redrawLast(); save(); };
+        for (;;) { const {done, value} = await reader.read(); if (value) buf += dec.decode(value, {stream: true});
+          let i; while ((i = buf.indexOf('\n\n')) >= 0) { const chunk = buf.slice(0, i); buf = buf.slice(i + 2);
+            const data = chunk.split('\n').filter(l => l.startsWith('data:')).map(l => l.slice(5).replace(/^ /, '')).join('\n');
+            if (data) { try { handle(JSON.parse(data)); } catch (err) { /* not an event */ } } }
+          if (done) break; }
+        if (!ended) { end(); ans.error = 'The answer ended early.'; }
+      }
+    } catch (err) { end(); if (!ans.error) ans.error = 'Could not reach the live server.'; }
+    reader = null; busy = false; redrawLast(); sync(); save(); };
+  const stop = async () => { if (!busy) return; const r = reader;
+    try { const res = await fetch(url, {method: 'DELETE', headers: {'Content-Type': 'application/json'}});
+      if (!res.ok && r) r.cancel(); } catch (err) { if (r) r.cancel(); } };
+  const ask = () => { if (off || busy) return; const t = input.value; if (!t.trim()) return; input.value = ''; grow(); return send(t); };
+  input.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); ask(); } });
+  input.addEventListener('input', grow);
+  input.addEventListener('focus', () => { if (panel.hidden && msgs.length) open(); });
+  sendBtn.addEventListener('click', ask);
+  stopBtn.addEventListener('click', stop);
+  $('chat-close').addEventListener('click', close);
+  $('chat-unabout').addEventListener('click', () => { setCard(null); input.focus(); });
+  $('chat-new').addEventListener('click', () => { if (busy) return; msgs = []; save(); setCard(null); draw(); input.focus(); });
+  // Esc closes the panel and keeps the conversation; an open chart or modal takes Esc first.
+  document.addEventListener('keydown', e => { if (e.key === 'Escape' && !panel.hidden && !(window.FA && FA.overlayOpen())) close(); });
+  // A double-click on a card or a stat tile opens the panel about it: its heading always, and anywhere else in it
+  // (background, padding, a chart) unless the double-click selected a word or number, which stays selected to copy.
+  // Each heading's tooltip says so.
+  const HEADS = '.card[id] > h2, #summary-card .summary-head, #tiles .tile .k';
+  const headOf = t => { const h = t.closest(HEADS); if (!h) return null;
+    if (h.matches('#tiles .tile .k')) { const l = tileLabel(h); return l ? {h, id: TILE + l, tip: 'Double-click to ask Claude about this tile'} : null; }
+    const c = h.closest('.card[id]'); return c ? {h, id: c.id, tip: 'Double-click to ask Claude about this card'} : null; };
+  document.addEventListener('mouseover', e => { const t = e.target instanceof Element ? e.target : null, x = t && headOf(t);
+    if (x && !x.h.title) x.h.title = x.tip; });
+  document.querySelectorAll('.card[id] > h2, #summary-card .summary-head').forEach(h => { const x = headOf(h); if (x && !h.title) h.title = x.tip; });
+  document.addEventListener('dblclick', e => { const t = e.target instanceof Element ? e.target : e.target && e.target.parentElement;
+    if (!t || off || (window.FA && FA.overlayOpen())) return;
+    if (t.closest('input, textarea, select, button, a, [contenteditable]:not([contenteditable=false]), #chat-panel, #chat-bar, .overlay, .tour-card')) return;
+    const x = headOf(t); if (x) return open(x.id);
+    if ((getSelection() || '').toString().trim()) return;
+    const tile = t.closest('#tiles .tile'), k = tile && tile.querySelector('.k'), l = k && tileLabel(k);
+    if (l) return open(TILE + l);
+    const c = t.closest('.card[id]'); if (c) open(c.id); });
+  const goOff = () => { off = true; sync(); };
+  document.addEventListener('fa:server-gone', goOff);
+  if (window.LIVE_GONE) off = true;
+  window.CHAT = {open: id => open(id === undefined ? null : id), send};
+  draw(); sync();
+})();
+"""
+
+
+def live_document(fragment: str, *, stream_url: str, built_at: str, holdings_as_of: str | None, every: int = 15,
+                  chat_url: str | None = None) -> str:
     """``standalone(fragment)`` with the live layer: a status bar and ``LIVE_JS``, before ``</body>``.
 
     ``stream_url`` is the page's server-sent events stream; ``built_at`` and ``holdings_as_of`` are
     ISO times the bar and the headline card show in the viewer's time zone; ``every`` is the session poll in seconds,
-    which the Live chips' hover text names.
+    which the Live chips' hover text names. ``chat_url`` is the page's chat route; given, the page gains the chat bar
+    and panel (``CHAT_CSS``, ``CHAT_HTML``, ``CHAT_JS``).
     """
     doc = standalone(fragment)
-    cfg = json.dumps({"stream_url": stream_url, "built_at": built_at, "holdings_as_of": holdings_as_of, "every": every}, separators=(",", ":"))
+    conf = {"stream_url": stream_url, "built_at": built_at, "holdings_as_of": holdings_as_of, "every": every}
+    if chat_url:
+        conf["chat_url"] = chat_url
+        conf["chat_names"] = CHAT_NAMED_CARDS
+    cfg = json.dumps(conf, separators=(",", ":"))
     cfg = cfg.replace("<", "\\u003c")
     tail = (
         f"<style>{LIVE_CSS}</style>\n"
@@ -834,6 +1023,8 @@ def live_document(fragment: str, *, stream_url: str, built_at: str, holdings_as_
         '<span data-k="upd" hidden></span><span data-k="hold"></span><span data-k="banner" hidden></span></div>\n'
         f"<script>window.LIVE_CONFIG = {cfg};</script>\n<script>{LIVE_JS}</script>\n"
     )
+    if chat_url:
+        tail += f"<style>{CHAT_CSS}</style>\n{CHAT_HTML}\n<script>{CHAT_JS}</script>\n"
     # <html data-live> tells the page's own first draw, which runs before the tail, that prices will move
     doc = doc.replace('<html lang="en">', '<html lang="en" data-live>', 1)
     i = doc.rfind("</body>")

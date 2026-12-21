@@ -34,6 +34,7 @@ import json
 import os
 import re
 import secrets
+import shutil
 import signal
 import subprocess
 import sys
@@ -225,6 +226,15 @@ def _file(path: str, what: str) -> Path:
     return p
 
 
+def _session_fields() -> dict:
+    """The Claude Code session running ensure, so a page's chat can resume it."""
+    fields = {"session_cwd": os.getcwd(), "claude_path": shutil.which("claude")}
+    session = os.environ.get("CLAUDE_CODE_SESSION_ID")
+    if session:
+        fields["session_id"] = session
+    return fields
+
+
 def ensure(args: list[str]) -> dict:
     p = _Parser(prog="live_server.py ensure", add_help=False)
     p.add_argument("--page", action="append", default=[])
@@ -246,6 +256,7 @@ def ensure(args: list[str]) -> dict:
             "name": name, "kind": name,
             "fragment_path": str(_file(frag, f"{name} page")),
             "input_path": str(_file(inputs[name], f"{name} input")),
+            **_session_fields(),
         })
     if not pages:
         raise InvalidInput(f"{USAGE} (give at least one --page)")

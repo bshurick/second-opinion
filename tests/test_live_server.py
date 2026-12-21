@@ -95,13 +95,13 @@ def _page(tmp_path, name, kind, payload, built_at):
     return Page(name, frag, kind, inp, built_at)
 
 
-def _app(now, quotes=None, hub=None, prev_calls=None):
+def _app(now, quotes=None, hub=None, prev_calls=None, chat=None):
     def prev(symbols, today):
         if prev_calls is not None:
             prev_calls.append((list(symbols), today))
         return {s: 100.0 for s in symbols}
 
-    return LiveApp(TOKEN, now, quotes=quotes or FakeQuotes(), hub_loader=lambda: hub, prev_loader=prev)
+    return LiveApp(TOKEN, now, quotes=quotes or FakeQuotes(), hub_loader=lambda: hub, prev_loader=prev, chat=chat)
 
 
 @pytest.fixture
@@ -153,6 +153,7 @@ def test_requests_without_token_404(tmp_path, running):
     status, body = _get(server, f"/{TOKEN}/brief")
     assert status == 200
     assert b"fragment" in body and f"/{TOKEN}/stream?page=brief".encode() in body
+    assert f'"chat_url":"/{TOKEN}/chat?page=brief"'.encode() in body and b'id="chat-bar"' in body
     status, body = _get(server, f"/{TOKEN}/")
     assert status == 200 and b"brief" in body
     assert _get(server, f"/{TOKEN}/nope")[0] == 404
@@ -422,3 +423,207 @@ def test_reregister_sends_reload_to_open_streams(tmp_path, running):
     assert status == 200 and json.loads(data)["replaced"] is True and json.loads(data)["connected"] == 1
     assert _next_event(resp) == {"reload": True}
     conn.close()
+
+
+# chat ----------------------------------------------------------------------
+
+
+class FakeChat:
+    """``ChatRunner`` stand-in: records calls and emits a scripted answer (or raises)."""
+
+    def __init__(self, events=None, raises=None):
+        self.events = events if events is not None else [
+            {"type": "text", "text": "Because "}, {"type": "text", "text": "rates."}, {"type": "done", "mode": "session"}]
+        self.raises = raises
+        self.asked = []
+        self.cancelled = []
+        self.forgotten = []
+        self.stored = (False, None)
+
+    def ask(self, page, question, card, new, emit):
+        self.asked.append((page, question, card, new))
+        if self.raises is not None:
+            raise self.raises
+        for ev in self.events:
+            emit(ev)
+
+    def cancel(self, name):
+        self.cancelled.append(name)
+        return True
+
+    def forget(self, name):
+        self.forgotten.append(name)
+
+    def stored_build(self, name):
+        return self.stored
+
+
+def _origin(server):
+    return f"http://127.0.0.1:{server.server_address[1]}"
+
+
+def _chat(server, method, path, body=None, origin=None, ctype="application/json"):
+    conn = http.client.HTTPConnection(*server.server_address, timeout=5)
+    headers = {"Origin": origin if origin is not None else _origin(server)}
+    if ctype:
+        headers["Content-Type"] = ctype
+    data = json.dumps(body) if isinstance(body, dict) else body
+    conn.request(method, path, body=data, headers=headers)
+    resp = conn.getresponse()
+    out = resp.read()
+    conn.close()
+    return resp.status, resp.getheader("Content-Type"), out
+
+
+def _chat_app(tmp_path, chat):
+    app = _app(Clock(ny(2026, 12, 15, 10)), chat=chat)
+    built = ny(2026, 12, 15, 9)
+    pg = _page(tmp_path, "market", "market", _indices(built), built)
+    pg.fragment_path.write_text(
+        '<main><section class="card" id="idx-card" data-live-card><h2>Indices &amp; rates</h2></section>'
+        '<div class="card wide" id="pos-card"><p>x</p><h2 id="pos-h">Positioning</h2></div>'
+        '<section class="card" id="no-title"><p>none</p></section></main>')
+    pg.session_id, pg.session_cwd, pg.claude_path = "sess-1", "/work", "/bin/claude"
+    app.register(pg)
+    return app, pg
+
+
+def test_chat_route_streams_events(tmp_path, running):
+    chat = FakeChat()
+    app, pg = _chat_app(tmp_path, chat)
+    server = running(app)
+    status, ctype, data = _chat(server, "POST", f"/{TOKEN}/chat?page=market",
+                                {"question": "why?", "card": None, "new": False})
+    assert status == 200 and ctype == "text/event-stream"
+    lines = [ln for ln in data.decode().split("\n\n") if ln]
+    assert all(ln.startswith("data: ") for ln in lines)
+    events = [json.loads(ln[6:]) for ln in lines]
+    assert events == chat.events
+    page, question, card, new = chat.asked[0]
+    assert (question, card, new) == ("why?", None, False)
+    assert page.name == "market" and page.built_at == pg.built_at.isoformat()
+    assert (page.session_id, page.session_cwd, page.claude_path) == ("sess-1", "/work", "/bin/claude")
+    assert page.input_paths == [str(pg.fragment_path), str(pg.input_path)]
+    assert page.card_titles == {"idx-card": "Indices & rates", "pos-card": "Positioning"}
+
+
+def test_chat_route_turns_a_failure_into_an_error_event(tmp_path, running):
+    class Boom(FakeChat):
+        def ask(self, page, question, card, new, emit):
+            emit({"type": "text", "text": "half"})
+            raise RuntimeError("kaput")
+
+    app, _ = _chat_app(tmp_path, Boom())
+    server = running(app)
+    status, _, data = _chat(server, "POST", f"/{TOKEN}/chat?page=market", {"question": "q", "card": "idx-card", "new": True})
+    events = [json.loads(ln[6:]) for ln in data.decode().split("\n\n") if ln]
+    assert status == 200 and events[0] == {"type": "text", "text": "half"}
+    assert events[-1]["type"] == "error" and events[-1]["message"]
+    app.chat = FakeChat(raises=RuntimeError("before anything"))
+    assert _chat(server, "POST", f"/{TOKEN}/chat?page=market", {"question": "q"})[0] == 500
+
+
+def test_chat_route_guards(tmp_path, running):
+    from second_opinion.live.chat import Busy
+
+    chat = FakeChat()
+    app, _ = _chat_app(tmp_path, chat)
+    server = running(app)
+    ok = {"question": "why?", "card": None, "new": False}
+    assert _chat(server, "POST", "/chat?page=market", ok)[0] == 404
+    assert _chat(server, "POST", f"/{TOKEN}x/chat?page=market", ok)[0] == 404
+    assert _chat(server, "POST", f"/{TOKEN}/chat?page=nope", ok)[0] == 404
+    assert _chat(server, "POST", f"/{TOKEN}/chat?page=market", ok, origin="http://evil.example")[0] == 403
+    assert _chat(server, "POST", f"/{TOKEN}/chat?page=market", ok,
+                 origin=f"http://localhost:{server.server_address[1]}")[0] == 403
+    assert _chat(server, "POST", f"/{TOKEN}/chat?page=market", ok, ctype="text/plain")[0] == 403
+    assert _chat(server, "POST", f"/{TOKEN}/chat?page=market", ok, ctype=None)[0] == 403
+    assert _chat(server, "POST", f"/{TOKEN}/chat?page=market", {**ok, "question": "x" * 4001})[0] == 413
+    assert _chat(server, "POST", f"/{TOKEN}/chat?page=market", {**ok, "question": ""})[0] == 400
+    assert _chat(server, "POST", f"/{TOKEN}/chat?page=market", "not json")[0] == 400
+    assert chat.asked == []
+    assert _chat(server, "POST", f"/{TOKEN}/chat?page=market", {**ok, "question": "x" * 4000})[0] == 200
+    chat.raises = Busy("market")
+    assert _chat(server, "POST", f"/{TOKEN}/chat?page=market", ok)[0] == 409
+    assert _chat(server, "DELETE", f"/{TOKEN}/chat?page=market", origin="http://evil.example")[0] == 403
+    assert chat.cancelled == []
+    status, _, data = _chat(server, "DELETE", f"/{TOKEN}/chat?page=market")
+    assert status == 200 and json.loads(data)["ok"] is True
+    assert chat.cancelled == ["market"]
+    assert _chat(server, "DELETE", f"/{TOKEN}/chat?page=nope")[0] == 404
+
+
+def test_register_with_session_fields_and_replace_forgets_chat(tmp_path, running):
+    chat = FakeChat()
+    app = _app(Clock(ny(2026, 12, 15, 10)), chat=chat)
+    server = running(app)
+    built = ny(2026, 12, 15, 9)
+    pg = _page(tmp_path, "market", "market", _indices(built), built)
+    body = {"name": "market", "kind": "market", "fragment_path": str(pg.fragment_path),
+            "input_path": str(pg.input_path), "session_id": "sess-9", "session_cwd": "/proj",
+            "claude_path": "/usr/local/bin/claude"}
+    assert _post(server, f"/{TOKEN}/register", json.dumps(body))[0] == 200
+    got = app._pages["market"].page
+    assert (got.session_id, got.session_cwd, got.claude_path) == ("sess-9", "/proj", "/usr/local/bin/claude")
+    assert chat.forgotten == [] and chat.cancelled == []
+    bare = {k: body[k] for k in ("name", "kind", "fragment_path", "input_path")}
+    chat.stored = (True, "2026-12-14T09:00:00-05:00")   # a chat about an older build
+    assert _post(server, f"/{TOKEN}/register", json.dumps(bare))[0] == 200
+    assert chat.forgotten == ["market"]
+    chat.stored = (True, built.isoformat())   # same build: the session stays, a running question stops
+    assert _post(server, f"/{TOKEN}/register", json.dumps(bare))[0] == 200
+    assert chat.forgotten == ["market"] and chat.cancelled == ["market"]
+    assert app._pages["market"].page.session_id is None
+    assert _post(server, f"/{TOKEN}/register", json.dumps({**body, "session_id": 7}))[0] == 400
+
+
+def test_chat_is_a_reserved_page_name(tmp_path):
+    app = _app(Clock(ny(2026, 12, 15, 10)), chat=FakeChat())
+    built = ny(2026, 12, 15, 9)
+    with pytest.raises(ValueError):
+        app.register(_page(tmp_path, "chat", "market", _indices(built), built))
+
+
+def test_default_chat_runner_keeps_sessions_in_the_live_dir(tmp_path, monkeypatch):
+    monkeypatch.setenv("SECOND_OPINION_DATA", str(tmp_path / "data"))
+    app = LiveApp(TOKEN, Clock(ny(2026, 12, 15, 10)))
+    assert app.chat.store.path == tmp_path / "data" / "live" / "chat.json"
+
+
+def _store_with(tmp_path, build):
+    from second_opinion.live.chat import ChatStore
+
+    live_dir = tmp_path / "data" / "live"
+    ChatStore(live_dir / "chat.json").set("market", "sess-old", "session", build)
+    return live_dir / "chat.json"
+
+
+def test_restart_with_a_newer_build_clears_the_kept_chat(tmp_path, monkeypatch):
+    from second_opinion.live.chat import ChatStore
+
+    monkeypatch.setenv("SECOND_OPINION_DATA", str(tmp_path / "data"))
+    path = _store_with(tmp_path, ny(2026, 12, 14, 9).isoformat())
+    app = LiveApp(TOKEN, Clock(ny(2026, 12, 15, 10)), quotes=FakeQuotes(), hub_loader=lambda: None,
+                  prev_loader=lambda s, t: {})
+    built = ny(2026, 12, 15, 9)
+    app.register(_page(tmp_path, "market", "market", _indices(built), built))
+    assert ChatStore(path).get("market") is None
+
+
+def test_restart_with_the_same_build_keeps_the_chat(tmp_path, monkeypatch):
+    from second_opinion.live.chat import ChatStore
+
+    monkeypatch.setenv("SECOND_OPINION_DATA", str(tmp_path / "data"))
+    built = ny(2026, 12, 15, 9)
+    path = _store_with(tmp_path, built.isoformat())
+    app = LiveApp(TOKEN, Clock(ny(2026, 12, 15, 10)), quotes=FakeQuotes(), hub_loader=lambda: None,
+                  prev_loader=lambda s, t: {})
+    app.register(_page(tmp_path, "market", "market", _indices(built), built))
+    assert ChatStore(path).get("market") == {"id": "sess-old", "mode": "session", "build": built.isoformat()}
+
+
+def test_card_titles_name_the_headline_card_that_has_no_h2() -> None:
+    from second_opinion.live.server import card_titles
+    frag = ('<section class="card summary-card" id="summary-card"><div><p class="summary-head">S&amp;P rose</p></div></section>'
+            '<section class="card" id="pos-card"><h2>Positioning</h2></section>')
+    assert card_titles(frag) == {"summary-card": "Headline analysis", "pos-card": "Positioning"}

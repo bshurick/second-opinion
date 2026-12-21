@@ -100,7 +100,7 @@ A report page for a session with no Artifact tool. Every skill that renders a pa
 "${SNAPTRADE_PY:-python3}" "${CLAUDE_PLUGIN_ROOT}/skills/get-started/scripts/local_page.py" --in PAGE.html [--name NAME] [--no-open]
 ```
 
-The local live-pages server, used when `pages.mode` is `live`. `ensure` registers the rendered pages and opens the first; `status` and `stop` manage it. It listens on 127.0.0.1 only. Exit 2 for bad arguments or a missing input file, 5 when the server did not start.
+The local live-pages server, used when `pages.mode` is `live`. `ensure` registers the rendered pages and opens the first; `status` and `stop` manage it. It listens on 127.0.0.1 only. Each page carries a chat bar that asks Claude about the page through the claude.ai login, read-only. Exit 2 for bad arguments or a missing input file, 5 when the server did not start.
 
 ```bash
 "${SNAPTRADE_PY:-python3}" "${CLAUDE_PLUGIN_ROOT}/skills/get-started/scripts/live_server.py" ensure --page market=FRAGMENT [--market-input INDICES.json] [--page brief=FRAGMENT --brief-input KEEP.json] [--no-open]
