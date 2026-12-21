@@ -235,7 +235,17 @@ def _start() -> dict:
         if proc.poll() is not None:
             break
         time.sleep(0.05)
-    raise ApiError(f"the live server did not start within {START_WAIT:.0f} s (see {live / 'server.log'})", code="SERVER_START_FAILED", exit_code=5)
+    raise ApiError(f"the live server did not start within {START_WAIT:.0f} s (see {live / 'server.log'}){_log_tail(live / 'server.log')}",
+                   code="SERVER_START_FAILED", exit_code=5)
+
+
+def _log_tail(path: Path, limit: int = 800) -> str:
+    """The end of the server log, so a failed start says why where it is reported."""
+    try:
+        text = path.read_text(encoding="utf-8", errors="replace").strip()
+    except OSError:
+        return ""
+    return f"; server log: ...{text[-limit:]}" if text else ""
 
 
 def _file(path: str, what: str) -> Path:

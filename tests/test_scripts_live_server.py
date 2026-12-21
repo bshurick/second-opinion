@@ -332,3 +332,12 @@ def test_show_falls_back_on_failure(env, mod, capsys, monkeypatch) -> None:
     assert rc == 0 and out == {"static": True, "why": "the live server did not start within 5 s"}
     rc, _ = run_json(mod, ["show", "--page", "Bad Name=x", "--no-open"], capsys)
     assert rc == 2
+
+
+def test_start_failure_quotes_the_server_log(env, mod, capsys, monkeypatch) -> None:
+    """A server that dies on start says why in the error itself: CI and a person's terminal show no log file."""
+    monkeypatch.setattr(mod.sys, "executable", "/bin/sh")   # runs live_server.py as a shell script: it fails at once
+    monkeypatch.setattr(mod, "START_WAIT", 3.0)
+    f, _ = _generic(env, "x")
+    rc, out = run_json(mod, ["ensure", "--page", f"x={f}", "--no-open"], capsys)
+    assert rc == 5 and "server log:" in out["error"] and len(out["error"]) < 1500
