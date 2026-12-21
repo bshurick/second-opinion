@@ -12,6 +12,7 @@ import json
 import logging
 import queue
 import re
+import socketserver
 import threading
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
@@ -415,6 +416,12 @@ def _generic_page(body: dict, now: datetime) -> Page:
 
 class _Server(ThreadingHTTPServer):
     daemon_threads = True
+
+    def server_bind(self) -> None:
+        # HTTPServer.server_bind names the host with socket.getfqdn, a reverse DNS lookup that can
+        # stall for many seconds (it did on the macOS CI runners); the name is only 127.0.0.1
+        socketserver.TCPServer.server_bind(self)
+        self.server_name, self.server_port = str(self.server_address[0]), int(self.server_address[1])
 
 
 def _handler(app: LiveApp):

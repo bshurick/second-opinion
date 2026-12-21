@@ -739,3 +739,19 @@ def test_generic_page_input_need_not_be_json(tmp_path) -> None:
     from datetime import datetime, timezone
     page = server.Page(name="notes", kind="page", fragment_path=frag, input_path=inp, built_at=datetime.now(timezone.utc))
     assert server._load(page).page.name == "notes"
+
+
+def test_binding_does_no_reverse_dns(monkeypatch) -> None:
+    """HTTPServer.server_bind looks up 127.0.0.1's name, which stalls for seconds on some hosts (macOS CI)."""
+    import socket
+    from second_opinion.live import server
+
+    def no_dns(*a, **k):
+        raise AssertionError("reverse DNS lookup on bind")
+
+    monkeypatch.setattr(socket, "getfqdn", no_dns)
+    srv = server._Server(("127.0.0.1", 0), server.BaseHTTPRequestHandler)
+    try:
+        assert srv.server_port > 0 and srv.server_name == "127.0.0.1"
+    finally:
+        srv.server_close()
