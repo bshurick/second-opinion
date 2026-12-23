@@ -206,21 +206,22 @@ def test_chat_store_tolerates_a_corrupt_file(tmp_path):
 def _fake_run(stdout, returncode=0):
     def run(argv, **kw):
         assert argv[1:] == ["auth", "status"]
+        assert kw["env"] == {"A": "1"}
         return types.SimpleNamespace(stdout=stdout, returncode=returncode)
     return run
 
 
 def test_login_method_reads_auth_status():
     ok = json.dumps({"loggedIn": True, "authMethod": "claude.ai"})
-    assert chat.login_method(run=_fake_run(ok)) == "claude.ai"
-    assert chat.login_method(run=_fake_run(json.dumps({"loggedIn": False}))) is None
-    assert chat.login_method(run=_fake_run(ok, returncode=1)) is None
-    assert chat.login_method(run=_fake_run("garbage")) is None
+    assert chat.login_method(run=_fake_run(ok), env={"A": "1"}) == "claude.ai"
+    assert chat.login_method(run=_fake_run(json.dumps({"loggedIn": False})), env={"A": "1"}) is None
+    assert chat.login_method(run=_fake_run(ok, returncode=1), env={"A": "1"}) is None
+    assert chat.login_method(run=_fake_run("garbage"), env={"A": "1"}) is None
 
     def boom(argv, **kw):
         raise FileNotFoundError
 
-    assert chat.login_method(run=boom) is None
+    assert chat.login_method(run=boom, env={"A": "1"}) is None
 
 
 # --- ChatRunner, against tests/fixtures/fake_claude.py ---
@@ -273,15 +274,17 @@ class Rig:
         self.runner = chat.ChatRunner(self.store, env=base, **runner_kw)
         self.method = "claude.ai"
 
-    def _login(self, claude):
+    def _login(self, claude, env):
         self.logins.append(claude)
+        self.login_env = env
         return self.method
 
-    def page(self, session_id="S1"):
+    def page(self, session_id="S1", aws_env=None):
         return chat.ChatPage(
             name="market", built_at="2026-12-20 10:00", session_id=session_id,
             session_cwd=str(self.tmp), claude_path=str(self.claude),
             input_paths=["/d/market.html", "/d/market.json"], card_titles={"flows": "Flows"},
+            aws_env=aws_env or {},
         )
 
     def ask(self, question="Why?", card=None, new=False, page=None):
@@ -392,6 +395,56 @@ def test_child_never_sees_api_keys(tmp_path):
     (call,) = rig.calls()
     assert "ANTHROPIC_API_KEY" not in call["env"] and "CLAUDE_CODE_USE_BEDROCK" not in call["env"]
     assert "KEEP_ME" in call["env"]
+
+
+AWS = {"CLAUDE_CODE_USE_BEDROCK": "1", "AWS_PROFILE": "dev", "AWS_REGION": "us-west-2"}
+
+
+def test_aws_env_takes_only_the_aws_sign_in_and_only_when_selected():
+    env = {**AWS, "ANTHROPIC_MODEL": "m", "ANTHROPIC_BEDROCK_BASE_URL": "u", "ANTHROPIC_API_KEY": "k",
+           "CLAUDE_CODE_USE_VERTEX": "1", "HOME": "/h"}
+    assert chat.aws_env(env) == {**AWS, "ANTHROPIC_MODEL": "m", "ANTHROPIC_BEDROCK_BASE_URL": "u"}
+    for off in ("", "0", "false"):
+        assert chat.aws_env({**env, "CLAUDE_CODE_USE_BEDROCK": off}) == {}
+    assert chat.aws_env({"AWS_PROFILE": "dev"}) == {}
+    for selector in ("CLAUDE_CODE_USE_MANTLE", "CLAUDE_CODE_USE_ANTHROPIC_AWS"):
+        assert chat.aws_env({selector: "1"}) == {selector: "1"}
+
+
+def test_child_env_follows_the_page_not_the_server():
+    server = {"HOME": "/h", "CLAUDE_CODE_USE_BEDROCK": "1", "AWS_PROFILE": "other",
+              "AWS_ACCESS_KEY_ID": "old", "ANTHROPIC_MODEL": "aws-model", "ANTHROPIC_API_KEY": "k"}
+    assert chat.child_env(server) == {"HOME": "/h"}
+    assert chat.child_env(server, AWS) == {"HOME": "/h", **AWS}
+    # a claude.ai server keeps the model the person chose
+    assert chat.child_env({"ANTHROPIC_MODEL": "opus"}) == {"ANTHROPIC_MODEL": "opus"}
+
+
+def test_an_aws_session_chats_through_its_own_sign_in(tmp_path):
+    rig = Rig(tmp_path, {"fork": {"lines": [_init("F1"), _text("x"), _result()]}},
+              env={"ANTHROPIC_API_KEY": "k"})
+    rig.method = "third_party"
+    assert _ends(rig.ask(page=rig.page(aws_env=AWS)))["type"] == "done"
+    assert {k: rig.login_env.get(k) for k in AWS} == AWS   # checked with the environment the child gets
+    (call,) = rig.calls()
+    assert set(AWS) <= set(call["env"]) and "ANTHROPIC_API_KEY" not in call["env"]
+
+
+def test_third_party_without_an_aws_page_and_api_keys_on_one_are_refused(tmp_path):
+    rig = Rig(tmp_path, {})
+    rig.method = "third_party"
+    assert "found third_party" in _ends(rig.ask())["message"]
+    rig.method = "apiKey"
+    message = _ends(rig.ask(page=rig.page(aws_env=AWS)))["message"]
+    assert "AWS" in message and "found apiKey" in message and "claude auth login" not in message
+    assert rig.calls() == []
+
+
+def test_an_aws_login_failure_does_not_suggest_claude_auth_login(tmp_path):
+    rig = Rig(tmp_path, {"fresh": {"lines": [_init("P1"), _result(True, "Token expired, login again")]}})
+    rig.method = "third_party"
+    message = _ends(rig.ask(page=rig.page(session_id=None, aws_env=AWS)))["message"]
+    assert "claude auth login" not in message and "aws sso login" in message
 
 
 def _wait_for_call(rig, n=1):

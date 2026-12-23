@@ -224,7 +224,13 @@ def test_ensure_sends_the_session_fields(env, mod, capsys, monkeypatch) -> None:
 
     monkeypatch.delenv("CLAUDE_CODE_SESSION_ID")
     rc, _ = run_json(mod, ["ensure", "--page", f"brief={f}", "--brief-input", str(i), "--no-open"], capsys)
-    assert rc == 0 and "session_id" not in sent[1]
+    assert rc == 0 and "session_id" not in sent[1] and "aws_env" not in sent[1]
+
+    monkeypatch.setenv("CLAUDE_CODE_USE_BEDROCK", "1")
+    monkeypatch.setenv("AWS_PROFILE", "dev")
+    rc, _ = run_json(mod, ["ensure", "--page", f"brief={f}", "--brief-input", str(i), "--no-open"], capsys)
+    assert rc == 0 and sent[2]["aws_env"]["CLAUDE_CODE_USE_BEDROCK"] == "1"
+    assert sent[2]["aws_env"]["AWS_PROFILE"] == "dev" and "PATH" not in sent[2]["aws_env"]
 
 
 def test_ensure_ignores_a_configured_proxy(env, mod, capsys, monkeypatch) -> None:

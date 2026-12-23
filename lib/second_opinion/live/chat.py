@@ -66,17 +66,43 @@ DISALLOWED_TOOLS: tuple[str, ...] = (
 )
 
 _DROPPED_ENV = (
-    "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN",
-    "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX",
+    "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_USE_VERTEX",
     # The parent Claude Code session's own wiring, which the child must not attach to.
     "CLAUDECODE", "CLAUDE_CODE_SESSION_ID", "CLAUDE_CODE_MESSAGING_SOCKET",
     "CLAUDE_CODE_MESSAGING_TOKEN", "CLAUDE_CODE_ENTRYPOINT",
 )
 
 
-def child_env(env: Mapping[str, str]) -> dict[str, str]:
-    """The environment for the claude child, without API-billing credentials or the parent session's wiring."""
-    return {k: v for k, v in env.items() if k not in _DROPPED_ENV}
+# What makes a Claude Code session run on an AWS account, and the variables that go with it.
+_AWS_SELECTORS = ("CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_MANTLE", "CLAUDE_CODE_USE_ANTHROPIC_AWS")
+_AWS_PREFIXES = (
+    "AWS_", "ANTHROPIC_BEDROCK_", "ANTHROPIC_AWS_",
+    "CLAUDE_CODE_SKIP_BEDROCK_", "CLAUDE_CODE_SKIP_MANTLE_", "CLAUDE_CODE_SKIP_ANTHROPIC_AWS_",
+)
+_MODEL_PREFIXES = ("ANTHROPIC_MODEL", "ANTHROPIC_DEFAULT_", "ANTHROPIC_SMALL_FAST_MODEL")  # AWS has its own model ids
+
+
+def _uses_aws(env: Mapping[str, str]) -> bool:
+    return any(env.get(k, "").strip().lower() in ("1", "true", "yes", "on") for k in _AWS_SELECTORS)
+
+
+def aws_env(env: Mapping[str, str]) -> dict[str, str]:
+    """The AWS sign-in and model choice of a session that runs Claude on an AWS account; {} for any other."""
+    if not _uses_aws(env):
+        return {}
+    return {k: v for k, v in env.items() if k in _AWS_SELECTORS or k.startswith(_AWS_PREFIXES + _MODEL_PREFIXES)}
+
+
+def child_env(env: Mapping[str, str], aws: Mapping[str, str] | None = None) -> dict[str, str]:
+    """The environment for the claude child, without API-billing credentials or the parent session's wiring.
+
+    ``env`` is the server's, from whichever session started it; ``aws`` is the AWS sign-in of the session that
+    built the page. Only the page's applies, so one session's account never answers for another's page."""
+    aws = aws or {}
+    drop = _AWS_PREFIXES + (_MODEL_PREFIXES if aws or _uses_aws(env) else ())
+    kept = {k: v for k, v in env.items()
+            if k not in _DROPPED_ENV and k not in _AWS_SELECTORS and not k.startswith(drop)}
+    return {**kept, **aws}
 
 
 TILE_LABEL_MAX = 40
@@ -216,10 +242,11 @@ class ChatStore:
             raise
 
 
-def login_method(run: Callable = subprocess.run, claude: str = "claude") -> str | None:
-    """The authMethod from `claude auth status`, or None when it fails or is not logged in."""
+def login_method(run: Callable = subprocess.run, claude: str = "claude",
+                 env: Mapping[str, str] | None = None) -> str | None:
+    """The authMethod from `claude auth status` in ``env``, or None when it fails or is not logged in."""
     try:
-        done = run([claude, "auth", "status"], capture_output=True, text=True, timeout=15)
+        done = run([claude, "auth", "status"], capture_output=True, text=True, timeout=15, env=env)
         if done.returncode != 0:
             return None
         status = json.loads(done.stdout)
@@ -251,6 +278,7 @@ class ChatPage:
     claude_path: str
     input_paths: list[str] = field(default_factory=list)
     card_titles: dict[str, str] = field(default_factory=dict)
+    aws_env: dict[str, str] = field(default_factory=dict, repr=False)  # aws_env() of that session; may hold keys
 
 
 class _Gone(Exception):
@@ -296,7 +324,7 @@ class ChatRunner:
         *,
         first_text_s: float = 120,
         total_s: float = 300,
-        login: Callable[[str], str | None] | None = None,
+        login: Callable[[str, Mapping[str, str]], str | None] | None = None,
         env: Mapping[str, str] = os.environ,
         python: str = sys.executable,
         root: Path = PLUGIN_ROOT,
@@ -306,7 +334,7 @@ class ChatRunner:
         self.root = Path(root)
         self.first_text_s = first_text_s
         self.total_s = total_s
-        self._login = login or (lambda claude: login_method(claude=claude))
+        self._login = login or (lambda claude, env: login_method(claude=claude, env=env))
         self._env = env
         self._mu = threading.Lock()
         self._runs: dict[str, _Run] = {}
@@ -372,8 +400,13 @@ class ChatRunner:
             stored = None  # about another build of the page (a re-register raced this question)
         if not stored or not stored.get("id"):
             stored = None
-            method = self._login(page.claude_path)
-            if method != "claude.ai":
+            method = self._login(page.claude_path, child_env(self._env, page.aws_env))
+            if page.aws_env and method != "third_party":
+                send({"type": "error", "message": (
+                    "Chat needs the AWS sign-in of the session that built this page; "
+                    f"found {method or 'no login'}. Check that session's AWS profile, then build the page again.")})
+                return
+            if not page.aws_env and method != "claude.ai":
                 send({"type": "error", "message": (
                     "Chat needs the Claude app signed in with your claude.ai account; "
                     f"found {method or 'no login'}. Run claude auth login.")})
@@ -427,7 +460,7 @@ class ChatRunner:
                 pass
         try:
             proc = subprocess.Popen(
-                argv, cwd=cwd, env=child_env(self._env), stdin=subprocess.PIPE,
+                argv, cwd=cwd, env=child_env(self._env, page.aws_env), stdin=subprocess.PIPE,
                 stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, bufsize=1,
                 start_new_session=True,
             )
@@ -503,7 +536,8 @@ class ChatRunner:
         if result is not None and result["error"]:
             message = result["message"] or "Claude could not answer."
             if "log in" in message.lower() or "login" in message.lower():
-                message += " Run claude auth login."
+                message += (" Refresh your AWS sign-in (with SSO: aws sso login)." if page.aws_env
+                            else " Run claude auth login.")
             return ("error" if started else "early"), message
         if result is not None or (got_text and proc.returncode == 0):
             return "done", ""

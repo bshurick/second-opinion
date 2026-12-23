@@ -67,6 +67,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "lib"))
 
 from second_opinion import config, output  # noqa: E402
 from second_opinion.errors import ApiError, InvalidInput  # noqa: E402
+from second_opinion.live.chat import aws_env  # noqa: E402
 
 USAGE = ("usage: live_server.py ensure|show --page NAME=FRAGMENT ... [--market-input F] [--brief-input F] "
          "[--input NAME=JSON] [--live NAME=SYM,SYM] [--no-open] | status | stop")
@@ -268,11 +269,14 @@ def _file(path: str, what: str) -> Path:
 
 
 def _session_fields() -> dict:
-    """The Claude Code session running ensure, so a page's chat can resume it."""
+    """The Claude Code session running ensure, so a page's chat can resume it on the same account."""
     fields = {"session_cwd": os.getcwd(), "claude_path": shutil.which("claude")}
     session = os.environ.get("CLAUDE_CODE_SESSION_ID")
     if session:
         fields["session_id"] = session
+    aws = aws_env(os.environ)
+    if aws:
+        fields["aws_env"] = aws
     return fields
 
 

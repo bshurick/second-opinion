@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.27.1
+
+- page chat works in a Claude Code session that runs on an AWS account (Amazon Bedrock, Mantle or
+  Claude Platform on AWS). The chat uses the AWS sign-in of the session that built the page, and is
+  billed there. Other sessions still need the claude.ai login, and API keys are still refused.
+- each page's chat now uses its own session's account, not that of whichever session started the
+  live app. The AWS sign-in is held in the app's memory and never written to disk.
+
 ## 1.27.0
 
 - every page now opens in the local live app with a chat bar, not only the market and brief

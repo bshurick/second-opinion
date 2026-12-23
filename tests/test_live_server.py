@@ -599,6 +599,28 @@ def test_register_with_session_fields_and_replace_forgets_chat(tmp_path, running
     assert _post(server, f"/{TOKEN}/register", json.dumps({**body, "session_id": 7}))[0] == 400
 
 
+def test_register_keeps_the_sessions_aws_sign_in_for_its_chat(tmp_path, running):
+    chat = FakeChat()
+    app = _app(Clock(ny(2026, 12, 15, 10)), chat=chat)
+    server = running(app)
+    built = ny(2026, 12, 15, 9)
+    pg = _page(tmp_path, "market", "market", _indices(built), built)
+    body = {"name": "market", "kind": "market", "fragment_path": str(pg.fragment_path),
+            "input_path": str(pg.input_path)}
+    aws = {"CLAUDE_CODE_USE_BEDROCK": "1", "AWS_PROFILE": "dev", "AWS_SECRET_ACCESS_KEY": "hush"}
+    sent = {**body, "aws_env": {**aws, "PATH": "/evil"}}
+    assert _post(server, f"/{TOKEN}/register", json.dumps(sent))[0] == 200
+    page = app._pages["market"].page
+    assert page.aws_env == aws and "hush" not in repr(page)
+    assert _chat(server, "POST", f"/{TOKEN}/chat?page=market", {"question": "Why?"})[0] == 200
+    asked = chat.asked[0][0]
+    assert asked.aws_env == aws and "hush" not in repr(asked)
+    for bad in ("x", {"AWS_PROFILE": 7}):
+        assert _post(server, f"/{TOKEN}/register", json.dumps({**body, "aws_env": bad}))[0] == 400
+    assert _post(server, f"/{TOKEN}/register", json.dumps(body))[0] == 200
+    assert app._pages["market"].page.aws_env == {}
+
+
 def test_chat_is_a_reserved_page_name(tmp_path):
     app = _app(Clock(ny(2026, 12, 15, 10)), chat=FakeChat())
     built = ny(2026, 12, 15, 9)

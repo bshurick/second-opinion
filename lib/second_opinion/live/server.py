@@ -25,7 +25,7 @@ from second_opinion import config, market
 from second_opinion import page as page_mod
 from second_opinion.brokers import router
 from second_opinion.live import clock, derive
-from second_opinion.live.chat import Busy, ChatPage, ChatRunner, ChatStore
+from second_opinion.live.chat import Busy, ChatPage, ChatRunner, ChatStore, aws_env
 
 log = logging.getLogger(__name__)
 
@@ -58,6 +58,7 @@ class Page:
     session_id: str | None = None  # the Claude Code session that built the page
     session_cwd: str | None = None  # that session's working directory
     claude_path: str | None = None  # the claude CLI that session ran
+    aws_env: dict[str, str] = field(default_factory=dict, repr=False)  # that session's AWS sign-in; in memory only
     symbols: list[str] = field(default_factory=list)  # a "page" page's symbols to tick; market and brief derive theirs
 
 
@@ -542,6 +543,10 @@ def _handler(app: LiveApp):
                     if value is not None and not isinstance(value, str):
                         raise ValueError(f"{key} must be a string")
                     setattr(pg, key, value or None)
+                aws = body.get("aws_env") or {}
+                if not isinstance(aws, dict) or not all(isinstance(v, str) for v in aws.values()):
+                    raise ValueError("aws_env must map names to strings")
+                pg.aws_env = aws_env(aws)
                 result = app.register(pg)
             except (KeyError, TypeError, ValueError, OSError) as exc:
                 return self._send(400, f"bad page: {exc}")
@@ -593,6 +598,7 @@ def _handler(app: LiveApp):
                 name=p.name, built_at=p.built_at.isoformat(), session_id=p.session_id,
                 session_cwd=p.session_cwd, claude_path=p.claude_path or "claude",
                 input_paths=[str(x) for x in (p.fragment_path, p.input_path) if x], card_titles=titles,
+                aws_env=p.aws_env,
             )
             started = False
 
