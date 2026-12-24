@@ -342,17 +342,20 @@ def _apply_lookthrough_proxies(asset_info: dict) -> None:
 
 
 def _proxy_market_data(
-    symbols: list[str], descriptions: dict[str, str], quotes: dict, now: datetime, hub: object
+    symbols: list[str], descriptions: dict[str, str], quotes: dict, now: datetime, hub: object,
+    pending: set[str] = frozenset(),
 ) -> tuple[dict, dict, list[dict]]:
     """Estimated day and week/month moves for holdings with no quote of their own (a 401(k) trust),
     borrowed from the retail ETF ``summary.lookthrough_proxy_for`` matches by name. The quote carries
-    ``day_change_pct`` and no ``price``, because a quote's price replaces the holding's own. Returns
-    (quotes, history, flags) to add; a failed fetch leaves the holding uncovered and flags it."""
+    ``day_change_pct`` and no ``price``, because a quote's price replaces the holding's own. A fund in
+    ``pending`` has a quote whose day is not out yet: it keeps its price and its own history, and borrows
+    only the day's move. Returns (quotes, history, flags) to add; a failed fetch leaves the holding
+    uncovered and flags it."""
     needed: dict[str, str] = {}
     for sym in symbols:
         code = sym.upper()
         proxy = summary.lookthrough_proxy_for(descriptions.get(code))
-        if code not in quotes and proxy and proxy != code:
+        if (code not in quotes or code in pending) and proxy and proxy != code:
             needed[code] = proxy
     if not needed:
         return {}, {}, []
@@ -366,9 +369,14 @@ def _proxy_market_data(
             q = fetched.get(proxy) or {}
             price, prev = q.get("price"), q.get("previous_close")
             if price is not None and prev:
-                proxy_quotes[code] = {"day_change_pct": price / prev - 1, "proxy": proxy}
+                own = {"price": quotes[code]["price"]} if code in quotes else {}
+                proxy_quotes[code] = {**own, "day_change_pct": price / prev - 1, "proxy": proxy}
     except Exception as e:  # noqa: BLE001 -- additive: the holding stays uncovered, as it was
         flags.append({"code": "PROXY_QUOTES_UNAVAILABLE", "message": f"proxy ETF quotes failed ({e}); {', '.join(sorted(needed))} have no estimated day change"})
+    needed = {code: proxy for code, proxy in needed.items() if code not in quotes}
+    tickers = sorted(set(needed.values()))
+    if not needed:
+        return proxy_quotes, {}, flags
     try:
         closes = market.close_histories(tickers, (now - timedelta(days=_HISTORY_DAYS)).date().isoformat())
         proxy_history = {code: closes[proxy] for code, proxy in needed.items() if closes.get(proxy)}
@@ -446,8 +454,13 @@ def build(args: list[str]) -> dict:
                 descriptions.setdefault(code, str(desc))
     summary_history = history
     if quotes:
-        proxy_quotes, proxy_history, proxy_flags = _proxy_market_data(symbols, descriptions, quotes, now, hub)
-        quotes = {**quotes, **proxy_quotes}
+        pending = {
+            s for s, q in quotes.items()
+            if market.is_mutual_fund(s) and q.get("price") is not None and market.nav_pending(q["price"], history.get(s) or [], now)
+        }
+        proxy_quotes, proxy_history, proxy_flags = _proxy_market_data(symbols, descriptions, quotes, now, hub, pending)
+        # a pending fund nothing stands in for keeps its price and shows no day change, not the day before's
+        quotes = {**quotes, **{s: {"price": quotes[s]["price"]} for s in pending}, **proxy_quotes}
         # kept apart from ``history``: price_history below charts a holding's own closes only
         summary_history = {**history, **proxy_history}
         extra_flags.extend(proxy_flags)
@@ -507,7 +520,13 @@ def build(args: list[str]) -> dict:
             kept = {
                 "built_at": now.isoformat(timespec="seconds"),
                 "params": params,
-                "proxies": {c: q["proxy"] for c, q in quotes.items() if isinstance(q, dict) and q.get("proxy")},
+                # an index mutual fund is listed whether or not today's price is out: while the live page
+                # ticks, the market is open and the fund's own quote is a day behind
+                "proxies": {
+                    **{s: etf for s in quotes if market.is_mutual_fund(s)
+                       and (etf := summary.lookthrough_proxy_for(descriptions.get(s)))},
+                    **{c: q["proxy"] for c, q in quotes.items() if isinstance(q, dict) and q.get("proxy")},
+                },
             }
             path = Path(ns.keep_input)
             path.parent.mkdir(parents=True, exist_ok=True)

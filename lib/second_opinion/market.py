@@ -529,6 +529,38 @@ def _last_session(now: datetime) -> date:
     return d
 
 
+_FUND_TICKER = re.compile(r"^[A-Z]{3}[A-WYZ]X$")
+
+
+def is_mutual_fund(symbol: str) -> bool:
+    """A US open-end fund's ticker: five letters ending in X. Money market funds end in XX and are left out,
+    as their price does not move."""
+    return bool(_FUND_TICKER.match(str(symbol).upper()))
+
+
+def nav_pending(price: float, closes: list[dict[str, Any]], now: datetime) -> bool:
+    """Whether a mutual fund's ``price`` is still from before the latest session.
+
+    A fund is priced once a day, after the close, and the new price reaches a quote hours later. Until then the
+    quote's own day change is the day before's. From the open to the close the price is always the old one;
+    after that it is old while it equals the prior trading day's close in ``closes`` (``{date, close}`` rows)."""
+    from second_opinion.live.clock import NY, close_time, is_trading_day
+
+    session = _last_session(now)
+    if now.astimezone(NY) < datetime.combine(session, close_time(session), tzinfo=NY):
+        return True
+    by_date = {str(r.get("date")): r.get("close") for r in closes}
+    prior = session - timedelta(days=1)
+    while not is_trading_day(prior):
+        prior -= timedelta(days=1)
+
+    def at(d: date) -> bool:
+        close = by_date.get(d.isoformat())
+        return close is not None and abs(float(close) - float(price)) < 0.005
+
+    return at(prior) and not at(session)
+
+
 def day_changes(symbols: list[str], hub: Any = None, now: datetime | None = None) -> dict[str, dict[str, Any]]:
     """Last and previous close per symbol: direct broker quotes first, then ONE batched Yahoo download.
 

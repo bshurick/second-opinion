@@ -2,6 +2,16 @@
 
 Detail behind the fields `snapshot.py`, `summary.py` and `brief.py` print, and what `render.py` puts on the page. `SKILL.md` has the procedure; this file answers "how was that number computed" and "why is that headline there".
 
+## Contents
+
+- What snapshot.py fetches
+- Cash and money-market funds
+- Concentration
+- Sector look-through
+- Headline sources
+- Headline answers (enrichment)
+- What the page shows
+
 ## What snapshot.py fetches
 
 One run does the whole fetch:
@@ -11,6 +21,7 @@ One run does the whole fetch:
 - One batched Yahoo download for prices and day changes.
 - One batched Yahoo download for ~5 weeks of closes, which gives the 1w/1m change per position.
 - A holding with no public quote (such as a 401(k) trust) borrows its day, 1w and 1m moves from the retail ETF tracking the same index, matched by name in `summary.LOOKTHROUGH_PROXIES`. These are estimates: the position carries `day_change_proxy`, `DAY_CHANGE_ESTIMATED` names them, and they join the movers, which rank by dollar change, marked as estimated and with no news fetched. A holding nothing matches stays uncovered and appears in `PARTIAL_QUOTES`.
+- A mutual fund (such as FXAIX) is priced once a day, after the close, and its quote updates hours later. Until then the quote's own day change is the day before's, so an index fund borrows the day's move from the same ETFs and is marked as estimated. Its price, and so its value, stays the last one posted. A fund nothing matches shows no day change until its price is out.
 - A sector lookup served from a cache under the plugin data directory. The same cache supplies each symbol's quote type.
 - `news`: up to three dated Yahoo headlines from the last 7 days for each of the day's movers, at most six symbols. `--no-news` skips them.
 

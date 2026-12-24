@@ -21,6 +21,7 @@ import re
 
 LOOKTHROUGH_PROXIES: list[tuple[re.Pattern[str], str]] = [
     (re.compile(r"\b500\s+(IDX|INDEX)\b|S&P\s*500\s+(ETF|IDX|INDEX|TR|TRUST|FUND)|PORTFOLIO S&P 500", re.I), "VOO"),
+    (re.compile(r"^(?!.*\bINT(ERNATIONA)?L\b).*\b(LG|LARGE)\s*CAP\s+(IDX|INDEX)\b", re.I), "VOO"),
     (re.compile(r"^(?!.*\b(BD|BOND)\b).*\bINT(ERNATIONA)?L\b.*\b(STK|STOCK|EQUITY|IDX|INDEX)\b", re.I), "VXUS"),
     (re.compile(r"^(?!.*\bINT(ERNATIONA)?L\b).*(\b(TOT(AL)?|AGG(REGATE)?|U\.?S\.?)\s+(BD|BOND)\b|\b(BD|BOND)\s+(MKT|MARKET|IDX|INDEX)\b)", re.I), "BND"),
     (re.compile(r"\bTOT(AL)?\s+(U\.?S\.?\s+)?(STK|STOCK|MARKET|MKT)\b", re.I), "VTI"),

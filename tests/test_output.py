@@ -130,7 +130,7 @@ def _shared_text(name: str) -> str:
 # the ones nobody enumerated. The value the failure prints is for a maintainer to paste AFTER the
 # review it names, not instead of it.
 SHARED_CSS_SHA256 = "e98b58edf9a64bcf285aa41dc76dccb7dd203942808110d40bef1414670cd13f"
-SHARED_JS_SHA256 = "6edf3648069603ae1fad30f6f4a451b2de507c2f1894a5cd0c72b6e27939d51e"
+SHARED_JS_SHA256 = "4869ce0c4e09b51b63d20ce406fa335bcff7d0ee5b972486095357a3456a633a"
 SHARED_GLOSSARY_SHA256 = "5f9580e6bdcc5364f207f45310fb7fd8b71bacb0469744e254f002c1f802c80d"
 
 

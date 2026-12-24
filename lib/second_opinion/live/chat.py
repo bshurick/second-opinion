@@ -109,18 +109,21 @@ def child_env(env: Mapping[str, str], aws: Mapping[str, str] | None = None) -> d
 
 
 TILE_LABEL_MAX = 40
+CARD_TITLE_MAX = 80
 
 
 def subject(card: str | None, titles: Mapping[str, str]) -> tuple[str, str] | None:
     """What a question is about: a card the page was built with, by its title, or a stat tile, by its label.
 
     A tile's label comes from the page as ``tile:<label>`` (tiles are drawn after load, so the built page
-    cannot name them); it is cleaned to one line and capped, so it carries no more than the question can."""
+    cannot name them), and a card with no id as ``card:<title>``; each is cleaned to one line and capped, so it
+    carries no more than the question can."""
     if not card:
         return None
-    if card.startswith("tile:"):
-        label = " ".join(card[5:].split())[:TILE_LABEL_MAX].strip()
-        return (label, "tile") if label else None
+    for kind, cap in (("tile", TILE_LABEL_MAX), ("card", CARD_TITLE_MAX)):
+        if card.startswith(kind + ":"):
+            label = " ".join(card[5:].split())[:cap].strip()
+            return (label, kind) if label else None
     title = titles.get(card)
     return (title, "card") if title else None
 
@@ -166,6 +169,24 @@ def script_hint(python: str, root: Path) -> str:
     )
 
 
+# What the panel's DRAW (CHAT_JS in page.py) accepts; keep the two in step.
+CHART_HINT = """\
+The panel can draw charts. When a chart answers better than words, or the person asks for one, write a fenced code \
+block with the language `chart` holding one JSON object, and no other chart, image, SVG or HTML:
+- line: {"type":"line","title":"...","format":"usd","series":[{"name":"...","points":[["2026-01-02",101.5],...]}]}. \
+x is a YYYY-MM-DD date or a number, the same kind throughout; y is a number or null. 1 to 8 series. Optional: \
+"area":true, "zero":true (a line at zero), "log":true, "bands":[{"name":"...","points":[[x,low,high],...]}].
+- bar (horizontal): {"type":"bar","title":"...","format":"percent","items":[["Energy",1.5],["Utilities",-0.4]]}. 1 to 30 items.
+- donut (parts of a whole): {"type":"donut","title":"...","format":"usd","items":[["Stocks",60000],["Bonds",40000]]}. \
+2 to 8 parts, none negative.
+- heatmap: {"type":"heatmap","title":"...","rows":["A","B"],"cols":["A","B"],"values":[[1,0.4],[0.4,1]],"diverging":true}. \
+Up to 20 by 20; "diverging" colours around zero.
+"format" is usd, percent (1.5 means 1.5%, so multiply a ratio by 100) or number. Every value comes from the page's data \
+files or a script's output, never an estimate from memory. Thin a long series evenly to at most 150 points, keeping the \
+first and last, and say so. Give the main point in a sentence beside the chart. For any other kind of chart, say the \
+panel cannot draw it and use a table."""
+
+
 def page_prompt(page: str, built_at: str, paths: list[str], *, python: str | None = None,
                 root: Path | None = None) -> str:
     """System prompt for page mode: the page, when it was built, its input files, and how to run scripts."""
@@ -174,7 +195,7 @@ def page_prompt(page: str, built_at: str, paths: list[str], *, python: str | Non
         f"You are answering questions about the {page} page of the Second Opinion plugin, "
         f"built {built_at}. Its input data files are:\n{files}\n"
         "Read them to answer. Stay read-only and take no actions.\n"
-        + script_hint(python or sys.executable, root or PLUGIN_ROOT)
+        + script_hint(python or sys.executable, root or PLUGIN_ROOT) + "\n" + CHART_HINT
     )
 
 
@@ -491,7 +512,7 @@ class ChatRunner:
         prompt = wrap_question(page.name, rec["build"], question, *(about or (None,)),
                                rebuilt_at=page.built_at if older else None)
         system = page_prompt(page.name, page.built_at, page.input_paths, python=self.python, root=self.root)
-        hint = script_hint(self.python, self.root)
+        hint = script_hint(self.python, self.root) + "\n" + CHART_HINT
         if rec["session"]:
             mode = "page" if rec["mode"] == "page" else "session"
             resume, fork, cwd = rec["session"], False, rec["cwd"]

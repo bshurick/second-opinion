@@ -2315,3 +2315,71 @@ def test_brief_no_headlines_passes_keep_input_through(monkeypatch, tmp_path, cap
     rc, out = run_json(load_script("portfolio-analysis/scripts/brief.py"), ["--no-headlines", "--no-news", "--keep-input", str(dest)], capsys)
     assert rc == 0, out
     assert json.loads(dest.read_text())["built_at"] == out["as_of"]
+
+
+IN_SESSION = datetime(2026, 12, 23, 15, 0, tzinfo=timezone.utc)      # 10:00 in New York
+AFTER_CLOSE = datetime(2026, 12, 23, 21, 30, tzinfo=timezone.utc)    # 16:30
+EVENING = datetime(2026, 12, 24, 4, 49, tzinfo=timezone.utc)         # 23:49, still the 23rd's session
+NAVS = [{"date": "2026-12-21", "close": 255.15}, {"date": "2026-12-22", "close": 254.07}]
+
+
+@pytest.mark.parametrize("price, closes, now, pending", [
+    (254.07, NAVS, IN_SESSION, True),
+    (254.07, [], IN_SESSION, True),                                              # no history needed while the market is open
+    (254.07, NAVS, AFTER_CLOSE, True),
+    (256.17, NAVS, EVENING, False),                                              # posted; Yahoo has no close for the day yet
+    (256.17, [*NAVS, {"date": "2026-12-23", "close": 256.17}], EVENING, False),
+    (254.07, [*NAVS, {"date": "2026-12-23", "close": 254.07}], EVENING, False),  # a day with no change
+    (254.07, NAVS, datetime(2026, 12, 28, 13, 0, tzinfo=timezone.utc), False),   # before Monday's open the 24th's session is latest
+    (254.07, [], EVENING, False),                                                # nothing to compare with: the quote stands
+])
+def test_nav_pending(price, closes, now, pending) -> None:
+    assert market.nav_pending(price, closes, now) is pending
+
+
+def test_is_mutual_fund_leaves_out_stocks_etfs_and_money_funds() -> None:
+    assert [s for s in ("FXAIX", "FNILX", "BSBIX", "SPAXX", "FDRXX", "GNTX", "VOO", "ONN5") if market.is_mutual_fund(s)] == ["FXAIX", "FNILX", "BSBIX"]
+
+
+def test_large_cap_index_fund_maps_to_the_sp500_etf() -> None:
+    f = load_script("portfolio-analysis/scripts/summary.py").lookthrough_proxy_for
+    assert f("Fidelity ZERO Large Cap Index Fund") == f("Fidelity 500 Index Fund") == "VOO"
+    assert f("Fidelity Large Cap Growth Index Fund") is None and f("ACME International Large Cap Index") == "VXUS"
+
+
+def _fund_book(monkeypatch, pending: bool, tmp_path, capsys) -> tuple[dict, dict]:
+    def day_changes(symbols, hub=None):
+        known = {"FXAIX": {"price": 254.07, "previous_close": 255.15}, "BSBIX": {"price": 9.39, "previous_close": 9.40},
+                 "VOO": {"price": 675.39, "previous_close": 669.94}}
+        return {s: known[s] for s in symbols if s in known}
+
+    _proxy_quote_setup(monkeypatch, day_changes, lambda symbols, start: {"FXAIX": NAVS} if "FXAIX" in symbols else {})
+    held = [{"symbol": {"symbol": {"symbol": s, "description": d}}, "units": u, "price": p} for s, d, u, p in
+            (("FXAIX", "Fidelity 500 Index Fund", 50, 254.07), ("BSBIX", "Baird Short-Term Bond Fund", 10, 9.39))]
+    fake = FakeSdk(list_user_accounts=ACCOUNTS, list_brokerage_authorizations=[TRADE_AUTH, READ_AUTH],
+                   get_user_account_positions=lambda account_id: held if account_id == "acc-1" else [],
+                   get_user_account_balance=lambda account_id: [{"currency": {"code": "USD"}, "cash": 0.0, "buying_power": 0.0}])
+    monkeypatch.setattr(router, "load", lambda settings=None: fake_hub(fake))
+    monkeypatch.setattr(market, "nav_pending", lambda price, closes, now: pending)
+    keep = tmp_path / "keep.json"
+    rc, out = run_json(load_script("portfolio-analysis/scripts/snapshot.py"), ["--no-news", "--keep-input", str(keep)], capsys)
+    assert rc == 0, out
+    return out, json.loads(keep.read_text())
+
+
+def test_a_fund_whose_price_is_a_day_behind_borrows_the_days_move(monkeypatch, tmp_path, capsys) -> None:
+    out, kept = _fund_book(monkeypatch, True, tmp_path, capsys)
+    f = _position(out, "FXAIX")
+    assert f["day_change_pct"] == pytest.approx(675.39 / 669.94 - 1, abs=1e-4) and f["day_change_proxy"] == "VOO"
+    assert f["price"] == 254.07                                    # its value stays at the last posted price
+    b = _position(out, "BSBIX")
+    assert b["day_change"] is None and b["price"] == 9.39          # nothing stands in: blank, not the day before's move
+    assert "FXAIX via VOO" in next(x for x in out["flags"] if x["code"] == "DAY_CHANGE_ESTIMATED")["message"]
+    assert kept["proxies"] == {"FXAIX": "VOO"}
+
+
+def test_a_fund_with_the_days_price_uses_its_own_quote_and_still_ticks_by_proxy(monkeypatch, tmp_path, capsys) -> None:
+    out, kept = _fund_book(monkeypatch, False, tmp_path, capsys)
+    f = _position(out, "FXAIX")
+    assert f["day_change_pct"] == pytest.approx(254.07 / 255.15 - 1, abs=1e-4) and "day_change_proxy" not in f
+    assert kept["proxies"] == {"FXAIX": "VOO"}

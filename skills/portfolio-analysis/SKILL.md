@@ -253,7 +253,7 @@ Write each field so a reader follows it on the first read:
 - A comparison and its likely cause share a sentence: what happened, then "likely because" and the reason.
 - A caveat about a figure comes after the point it qualifies, in its own sentence: which figure, what is wrong with it, and why.
 - Name a group by what it is to the reader: "your 401(k) funds", "cash and bonds".
-- Write an estimated day change as "The 0.3% is partly an estimate, because your 401(k) funds have no public quote." The Flags section carries the share estimated.
+- Write an estimated day change as "The 0.3% is partly an estimate, because your 401(k) funds have no public quote." For a mutual fund the flag names, the reason is that its price for the day is not out yet. The Flags section carries the share estimated.
 - Write a flag as the plain fact: "Cash and money-market funds are 48.8%, above the 20% line the page flags."
 - Explain the day from the `movers` that made it, with their dollar moves and any matching sector move from `indices.py`. Never give the cash or bond share as the reason: it is the same every day and the Allocation card and Flags carry it. Data entered by hand (statements, spending imports) is sparse; its age is not a finding.
 

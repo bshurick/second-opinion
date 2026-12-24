@@ -93,7 +93,7 @@ Installing from a git checkout, scripted installs, and where settings live are c
 
 Skills that produce a report open an interactive page in your browser, with sortable tables, charts, and light and dark themes. By default the page is served by a small app on your Mac (127.0.0.1 only), which adds two things:
 
-- **Chat on the page.** A bar at the bottom lets you ask Claude about the page you are looking at, using your own Claude Code login (claude.ai, or the AWS account your session runs on). Drag the panel by its title bar to read what is under it, and open Past chats to read or continue earlier ones.
+- **Chat on the page.** A bar at the bottom lets you ask Claude about the page you are looking at, using your own Claude Code login (claude.ai, or the AWS account your session runs on). Double-click a card to ask about it, and ask for a line, bar, donut or heatmap chart when a picture helps. Drag the panel by its title bar to read what is under it, and open Past chats to read or continue earlier ones.
 - **Live prices.** On price-led pages (the portfolio brief, market flows, valuation, picks, trading, options and the rebalancing plan) prices update every 15 seconds during the US session (9:30 to 4:00 Eastern), with real-time E*Trade quotes when connected and delayed Yahoo quotes otherwise. Figures worked out when the page was built, such as the written analysis, model values and planned trades, stay as built and their cards say so.
 
 Card edges show what each card is: green for live figures, grey for fixed ones, blue for Claude's written analysis, and amber for headlines. Outside the session, prices stay at the last close, and the app stops after 30 minutes with no open tab.

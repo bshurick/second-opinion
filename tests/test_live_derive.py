@@ -127,3 +127,15 @@ def test_market_spreads_follow_live_rates():
     q = {"^TNX": {"price": 4.95, "previous_close": 4.9}, "^IRX": {"price": 4.25, "previous_close": 4.2}}
     out = market_derived(idx, market_base(idx), q)
     assert out["spreads"]["10y_13w"] == 0.7
+
+
+def test_brief_mutual_funds_do_not_show_the_day_before_as_today():
+    kept = _kept()
+    kept["params"]["accounts"][1]["positions"] += [_pos("FXAIX", 50, 250.0), _pos("BSBIX", 10, 9.0)]
+    kept["params"]["quotes"]["FXAIX"] = {"price": 254.07, "previous_close": 255.15}
+    kept["proxies"]["FXAIX"] = "VOO"
+    assert "FXAIX" not in derive._held_symbols(kept)
+    res = brief_derived(kept, {"VOO": {"price": 101.0, "previous_close": 100.0}, "BSBIX": {"price": 9.39, "previous_close": 9.4}})
+    fund, bond = _pos_row(res, "FXAIX"), _pos_row(res, "BSBIX")
+    assert fund["day_change_pct"] == pytest.approx(0.01) and fund["price"] == 254.07 and fund["day_change_proxy"] == "VOO"
+    assert bond["day_change"] is None and bond["price"] == 9.39

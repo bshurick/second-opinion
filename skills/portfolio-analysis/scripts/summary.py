@@ -366,6 +366,7 @@ _PARTIAL_LOOKTHROUGH_MIN_VALUE_FRAC = 0.005
 # symbol is never proxied to itself. Order matters -- first match wins.
 LOOKTHROUGH_PROXIES: list[tuple[re.Pattern[str], str]] = [
     (re.compile(r"\b500\s+(IDX|INDEX)\b|S&P\s*500\s+(ETF|IDX|INDEX|TR|TRUST|FUND)|PORTFOLIO S&P 500", re.I), "VOO"),
+    (re.compile(r"^(?!.*\bINT(ERNATIONA)?L\b).*\b(LG|LARGE)\s*CAP\s+(IDX|INDEX)\b", re.I), "VOO"),
     (re.compile(r"^(?!.*\b(BD|BOND)\b).*\bINT(ERNATIONA)?L\b.*\b(STK|STOCK|EQUITY|IDX|INDEX)\b", re.I), "VXUS"),
     (re.compile(r"^(?!.*\bINT(ERNATIONA)?L\b).*(\b(TOT(AL)?|AGG(REGATE)?|U\.?S\.?)\s+(BD|BOND)\b|\b(BD|BOND)\s+(MKT|MARKET|IDX|INDEX)\b)", re.I), "BND"),
     (re.compile(r"\bTOT(AL)?\s+(U\.?S\.?\s+)?(STK|STOCK|MARKET|MKT)\b", re.I), "VTI"),
@@ -1301,7 +1302,7 @@ def run_summary(params: dict) -> dict:
         flags.append(
             {
                 "code": "DAY_CHANGE_ESTIMATED",
-                "message": f"day change for {share}% of market value is estimated from the ETF tracking the same index, because these funds have no public quote ({names}); the broker's fund price may lag",
+                "message": f"day change for {share}% of market value is estimated from the ETF tracking the same index, because these funds have no public quote or have not posted the day's price yet ({names}); the broker's fund price may lag",
             }
         )
     single = concentration.get("single_stock")

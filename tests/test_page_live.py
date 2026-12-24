@@ -764,3 +764,101 @@ def test_a_rebuilt_page_starts_a_new_chat(tmp_path) -> None:
     assert r["text"] == ""
     r = _run(_chat_doc(), tmp_path, probe, FETCH + f"sessionStorage.setItem({key},{json.dumps(half)});")
     assert "cut off" in r["text"] and "closed or reloaded before this answer finished" in r["text"] and r["dots"] == 0
+
+
+DAYS = [f"2026-12-{d:02d}" for d in (14, 15, 16, 17, 18, 21)]
+SPECS = {
+    "line": {"type": "line", "title": "Funds <b>", "format": "percent", "zero": True,
+             "series": [{"name": "VOO", "points": [[d, i - 2] for i, d in enumerate(DAYS)]},
+                        {"name": "<img src=x>", "points": [[d, None if i == 2 else i / 2] for i, d in enumerate(DAYS)]}],
+             "bands": [{"name": "range", "points": [[d, i - 3, i] for i, d in enumerate(DAYS)]}]},
+    "bar": {"type": "bar", "title": "Sectors", "format": "percent", "items": [["Energy <i>", 1.5], ["Utilities", -0.4]]},
+    "donut": {"type": "donut", "title": "Mix", "format": "usd", "items": [["Stocks", 60000], ["Bonds", 40000]]},
+    "heatmap": {"type": "heatmap", "title": "Correlation", "rows": ["A", "B"], "cols": ["A", "B"], "values": [[1, 0.4], [0.4, None]], "diverging": True},
+}
+
+
+def _block(spec) -> str:
+    return "```chart\n" + (spec if isinstance(spec, str) else json.dumps(spec)) + "\n```"
+
+
+def _answer(text: str) -> str:
+    events = json.dumps([{"type": "text", "text": text}, {"type": "done", "mode": "session"}]).replace("</", "<\\/")
+    return f"window.__events={events};await CHAT.send('q');"
+
+
+def test_the_prompt_examples_are_valid_json_of_every_type_the_panel_draws() -> None:
+    from second_opinion.live import chat
+    for kind in SPECS:
+        assert f'"type":"{kind}"' in chat.CHART_HINT and f"    {kind}: (box, s, fmt" in page.CHAT_JS
+
+
+@requires_chrome
+def test_each_chart_type_draws_from_data_without_markup(tmp_path) -> None:
+    text = "Here it is.\n\n" + "\n\n".join(_block(SPECS[k]) for k in SPECS) + "\n\nAfter."
+    probe = (_answer(text) + "const b=document.querySelector('#chat-log .chat-msg.a .md'),f=[...b.querySelectorAll('figure')],t=(n,q)=>[...n.querySelectorAll(q)].map(x=>x.textContent);"
+             "const hit=f[0].querySelector('#hit'),r=hit.getBoundingClientRect();"
+             "hit.dispatchEvent(new MouseEvent('mousemove',{clientX:r.right-1,clientY:r.top+5,bubbles:true}));const tip=document.querySelector('.tip'),z=[getComputedStyle(tip).zIndex,getComputedStyle(document.getElementById('chat-panel')).zIndex];"
+             "return {n:f.length,cap:t(b,'figcaption'),bad:b.querySelectorAll('img, figcaption b, .bar i, script').length,"
+             "legend:t(f[0],'.legend > span'),paths:f[0].querySelectorAll('svg[role=img] path').length,tip:tip.textContent,z,"
+             "bars:t(f[1],'.bar .n'),labels:t(f[1],'.bar .l'),slices:f[2].querySelectorAll('path').length,share:t(f[2],'.legend > span'),"
+             "cells:t(f[3],'td[data-r]'),wide:f.every(x=>x.scrollWidth<=x.clientWidth+1),pre:b.querySelectorAll('pre').length,after:b.lastElementChild.textContent};")
+    r = _run(_chat_doc(), tmp_path, probe, FETCH)
+    assert r["n"] == 4 and r["pre"] == 0 and r["bad"] == 0 and r["after"] == "After."
+    assert r["cap"] == ["Funds <b>", "Sectors", "Mix", "Correlation"]
+    assert r["legend"] == ["VOO", "<img src=x>", "range"] and r["paths"] == 3
+    assert "Dec 21, 2026" in r["tip"] and "3.00%" in r["tip"] and int(r["z"][0]) > int(r["z"][1])
+    assert r["bars"] == ["1.50%", "-0.40%"] and r["labels"][0] == "Energy <i>"
+    assert r["slices"] == 2 and r["share"] == ["Stocks 60.0%", "Bonds 40.0%"]
+    assert r["cells"] == ["1", "0.4", "0.4", "—"] and r["wide"]
+
+
+@requires_chrome
+def test_a_chart_block_that_breaks_a_rule_stays_a_code_block(tmp_path) -> None:
+    line = SPECS["line"]
+    bad = ["{not json", "[]", "null", {"type": "pie", "title": "x", "items": [["a", 1], ["b", 2]]}, {"type": "constructor", "title": "x"},
+           {**SPECS["bar"], "title": ""}, {**SPECS["bar"], "format": "eur"}, {**SPECS["bar"], "items": [["a", "1"]]}, {**SPECS["bar"], "items": []},
+           {**SPECS["donut"], "items": [["a", 5], ["b", -1]]}, {**SPECS["donut"], "items": [["a", 5], ["b", 0]]},
+           {**SPECS["heatmap"], "values": [[1, 2]]}, {**SPECS["heatmap"], "values": [[None, None], [None, None]]},
+           {**line, "series": []}, {**line, "series": [{"name": "a", "points": [["2026-02-31", 1], ["2026-03-01", 2]]}]},
+           {**line, "bands": [], "series": [{"name": "a", "points": [["2026-03-01", 1], [5, 2]]}]},
+           {**line, "bands": [], "series": [{"name": "a", "points": [[1, 1], [1, 2]]}]}]
+    r = _run(_chat_doc(), tmp_path, _answer("\n\n".join(map(_block, bad))) + "const b=document.querySelector('#chat-log .md');"
+             "return {f:b.querySelectorAll('figure').length,pre:b.querySelectorAll('pre').length,err:!!document.querySelector('#chat-log .err')};", FETCH)
+    assert r == {"f": 0, "pre": len(bad), "err": False}
+
+
+@requires_chrome
+def test_a_streaming_chart_waits_for_its_block_and_is_drawn_once(tmp_path) -> None:
+    whole = _block(SPECS["line"])
+    events = [{"type": "text", "text": whole[:60]}, {"type": "text", "text": whole[60:]}, {"type": "text", "text": "\n\nmore"}, {"type": "text", "text": " words"},
+              {"type": "done", "mode": "session"}]
+    probe = (f"window.__events={json.dumps(events)};const log=document.getElementById('chat-log'),seen=[],figs=new Set();"
+             "new MutationObserver(()=>{const m=log.querySelector('.md');if(!m)return;seen.push(m.textContent.slice(0,18));m.querySelectorAll('figure').forEach(f=>figs.add(f));}).observe(log,{childList:true,subtree:true});"
+             "await CHAT.send('q');await new Promise(r=>setTimeout(r,50));"
+             "return {wait:seen.includes('Drawing a chart…'),raw:seen.some(t=>t.includes('type')),figs:figs.size,text:log.querySelector('.md').lastElementChild.textContent};")
+    r = _run(_chat_doc(), tmp_path, probe, FETCH)
+    assert r == {"wait": True, "raw": False, "figs": 1, "text": "more words"}
+
+
+@requires_chrome
+def test_the_question_box_names_the_card_it_will_ask_about(tmp_path) -> None:
+    probe = ("const $=i=>document.getElementById(i),dbl=n=>n.dispatchEvent(new MouseEvent('dblclick',{bubbles:true,cancelable:true})),"
+             "esc=()=>document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true})),ph=()=>$('chat-input').placeholder,"
+             "lit=()=>[...document.querySelectorAll('.chat-about')].map(c=>c.id||c.querySelector('h2').textContent),open=()=>!$('chat-panel').hidden;"
+             "const p=$('pos-card'),out={};"
+             # a double-click on a word: it stays selected, the panel stays shut, and the box is ready
+             "const w=document.createRange();w.selectNodeContents(p.querySelector('p.sub'));getSelection().addRange(w);dbl(p.querySelector('p.sub'));"
+             "out.word=[open(),ph(),lit(),getSelection().toString().length>0,$('chat-bar').classList.contains('about')];"
+             "$('chat-input').focus();out.focus=[open(),$('chat-about').textContent];getSelection().removeAllRanges();"
+             "esc();out.shut=[open(),ph()];esc();out.dropped=[ph(),lit(),$('chat-bar').classList.contains('about')];"
+             # a card with no id, as the pages of most skills have
+             "const c=document.createElement('section');c.className='card';c.innerHTML='<h2>Income by month</h2><p>x</p>';p.after(c);dbl(c);out.plain=[open(),ph(),lit()];"
+             "await CHAT.send('Why?');out.sent=JSON.parse(__req.filter(r=>r.method==='POST').pop().body).card;"
+             "$('chat-unabout').click();out.cleared=[ph(),lit()];return out;")
+    r = _run(_chat_doc(), tmp_path, probe, FETCH)
+    ask = "Ask a question about “Positioning”"
+    assert r["word"] == [False, ask, ["pos-card"], True, True] and r["focus"] == [True, "About: Positioning"]
+    assert r["shut"] == [False, ask] and r["dropped"] == ["Ask Claude about this page", [], False]
+    assert r["plain"] == [True, "Ask a question about “Income by month”", ["Income by month"]] and r["sent"] == "card:Income by month"
+    assert r["cleared"] == ["Ask Claude about this page", []]

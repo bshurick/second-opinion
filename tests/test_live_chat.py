@@ -154,7 +154,7 @@ def test_script_hint_names_the_exact_form():
 
 def test_page_prompt_names_page_time_and_paths():
     p = chat.page_prompt("market", "2026-12-20 10:00", ["/a/x.json", "/a/y.json"])
-    for part in ("market", "2026-12-20 10:00", "/a/x.json", "/a/y.json"):
+    for part in ("market", "2026-12-20 10:00", "/a/x.json", "/a/y.json", chat.CHART_HINT):
         assert part in p
 
 
@@ -527,7 +527,7 @@ def test_session_mode_is_told_how_to_run_scripts(tmp_path):
     rig.ask()
     (call,) = rig.calls()
     argv = call["argv"]
-    assert argv[argv.index("--append-system-prompt") + 1] == chat.script_hint(sys.executable, chat.PLUGIN_ROOT)
+    assert argv[argv.index("--append-system-prompt") + 1] == chat.script_hint(sys.executable, chat.PLUGIN_ROOT) + "\n" + chat.CHART_HINT
     assert call["stdin"] == chat.wrap_question("market", "2026-12-20 10:00", "Why?", None)
 
 
@@ -641,6 +641,8 @@ def test_tile_subject_is_cleaned_and_capped():
     assert chat.subject("tile:" + "x" * 100, {}) == ("x" * 40, "tile")
     assert chat.subject("tile:   ", {}) is None
     assert chat.subject("pos-card", {"pos-card": "Positioning"}) == ("Positioning", "card")
+    assert chat.subject("card:Income by\n month", {}) == ("Income by month", "card")
+    assert chat.subject("card:" + "x" * 100, {}) == ("x" * 80, "card") and chat.subject("card: ", {}) is None
     assert chat.subject("nope", {"pos-card": "Positioning"}) is None
     assert chat.subject(None, {}) is None
 

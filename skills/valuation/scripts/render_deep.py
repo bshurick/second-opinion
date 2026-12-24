@@ -154,7 +154,7 @@ SCRIPT = r"""
   const CO = D.company || {}, PH = D.price_history || {}, PP = PH.prices || [];
   const clip = (t, n) => { const w = String(t || '').trim().split(/\s+/); return w.length > n ? w.slice(0, n).join(' ') + '…' : w.join(' '); };
   if (CO.name || CO.summary || CO.description || PP.length > 1) {
-    const card = F.el('section', {class: 'card', id: 'about-card'});
+    const card = F.el('section', {class: 'card', id: 'about-card', 'data-drawn': ''});
     card.innerHTML = `<h2>About ${esc(CO.name || D.symbol || 'the company')}</h2>`;
     const facts = [CO.sector, CO.industry, CO.country].filter(Boolean).map(esc);
     if (F.isNum(CO.employees)) facts.push(`${esc(F.num(CO.employees, 0))} employees`);

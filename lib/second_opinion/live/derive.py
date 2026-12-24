@@ -10,7 +10,7 @@ import copy
 import importlib.util
 from pathlib import Path
 
-from second_opinion import config
+from second_opinion import config, market
 
 BRIEF_KEYS = (
     "totals", "accounts", "positions", "top_holdings", "concentration",
@@ -76,11 +76,13 @@ def brief_derived(kept: dict, quotes: dict[str, dict]) -> dict:
     for sym in _held_symbols(kept):
         q = quotes.get(sym)
         if _usable(q):
-            pq[sym] = {"price": q["price"], "previous_close": q["previous_close"]}
+            # quotes arrive while the market is open, when a mutual fund's own day change is the day before's
+            pq[sym] = {"price": q["price"]} if market.is_mutual_fund(sym) else {"price": q["price"], "previous_close": q["previous_close"]}
     for code, etf in (kept.get("proxies") or {}).items():
         q = quotes.get(etf)
         if _usable(q):
-            pq[code] = {"day_change_pct": q["price"] / q["previous_close"] - 1, "proxy": etf}
+            own = {k: v for k, v in (pq.get(code) or {}).items() if k == "price"}
+            pq[code] = {**own, "day_change_pct": q["price"] / q["previous_close"] - 1, "proxy": etf}
     result = _summary_module().run_summary(params)
     return {k: result[k] for k in BRIEF_KEYS if k in result}
 

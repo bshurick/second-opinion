@@ -1,5 +1,18 @@
 # Changelog
 
+## 1.29.0
+
+- page chat draws charts: line (with shaded bands), horizontal bar, donut and heatmap. Claude sends the
+  chart's data in its answer and the page draws it with the functions its own cards use, so nothing in an
+  answer runs or becomes HTML. A chart in a past chat is drawn again when you reopen it.
+- the question box says what it will ask about: double-click a card or tile and it reads Ask a question
+  about “Performance vs. the market”, with the card outlined. Double-clicking a word keeps the word selected
+  to copy and gets the card ready without opening the panel. Esc or × drops it.
+- fix: double-click did nothing on cards without an id, which most skills' pages have.
+- fix: the brief's day change counted the day before's move for mutual funds such as FXAIX until their
+  price for the day came out in the evening. An index fund now borrows the day's move from the ETF tracking the
+  same index, marked as estimated, as 401(k) funds already did; any other mutual fund shows none until then.
+
 ## 1.28.0
 
 - page chat shows it is working: animated dots appear as soon as you send and stay until the answer

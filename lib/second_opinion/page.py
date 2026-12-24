@@ -331,8 +331,8 @@ const FA = (() => {
       root.appendChild(row);
     }
   };
-  // donut: parts = [{label, value, color}]
-  const donut = (root, parts, centerLabel) => {
+  // donut: parts = [{label, value, color}]; fmt writes a part's value in its tooltip
+  const donut = (root, parts, centerLabel, fmt = v => money(v, 0)) => {
     const total = parts.reduce((a, p) => a + (p.value || 0), 0) || 1;
     const R = 60, r = 38, cx = 80, cy = 80; let a0 = -Math.PI / 2; let svg = `<svg viewBox="0 0 160 160" width="160" height="160" role="img" aria-label="${esc(centerLabel)}">`;
     parts.forEach((p, i) => { const a1 = a0 + 2 * Math.PI * (p.value || 0) / total; const big = a1 - a0 > Math.PI ? 1 : 0;
@@ -341,7 +341,7 @@ const FA = (() => {
       svg += `<path data-i="${i}" d="M${x0.toFixed(2)} ${y0.toFixed(2)} A${R} ${R} 0 ${big} 1 ${x1.toFixed(2)} ${y1.toFixed(2)} L${xi0.toFixed(2)} ${yi0.toFixed(2)} A${r} ${r} 0 ${big} 0 ${xi1.toFixed(2)} ${yi1.toFixed(2)} Z" fill="${p.color || S[i % 8]}" stroke="var(--surface)" stroke-width="2"/>`; a0 = a1; });
     svg += `<text x="${cx}" y="${cy + 4}" text-anchor="middle" font-size="12" fill="var(--ink2)">${esc(centerLabel)}</text></svg>`;
     root.innerHTML = svg;
-    root.querySelectorAll('path').forEach(pth => { const p = parts[+pth.dataset.i]; bindTip(pth, `<b>${esc(p.label)}</b> ${pct(p.value / total)} · ${money(p.value, 0)}`); });
+    root.querySelectorAll('path').forEach(pth => { const p = parts[+pth.dataset.i]; bindTip(pth, `<b>${esc(p.label)}</b> ${pct(p.value / total)} · ${esc(fmt(p.value))}`); });
     const lg = el('div', {class: 'legend'}); parts.forEach((p, i) => lg.appendChild(el('span', {}, `<i style="background:${p.color || S[i % 8]}"></i>${esc(p.label)} ${pct(p.value / total)}`))); root.appendChild(lg);
   };
   // sortable, filterable table. cols = [{key, label, fmt, cls, left}], rows = objects
@@ -367,10 +367,10 @@ const FA = (() => {
   };
   // line / area chart with bands and a crosshair tooltip.
   // opts = {series:[{name, points:[[x,y]...], color, area}], bands:[{name, lo:[[x,y]], hi:[[x,y]], color}],
-  //         xFmt, yFmt, height, yMin, yMax, xIsDate, zeroLine, xTicks (explicit x positions), endLabels (false: legend only)}
+  //         xFmt, yFmt, height, yMin, yMax, xIsDate, zeroLine, xTicks (explicit x positions), endLabels (false: legend only), right (margin for them, 96)}
   const lines = (root, opts) => {
     const series = opts.series || [], bands = opts.bands || [];
-    const W = opts.width || 960, H = opts.height || 280, m = {t: 12, r: 96, b: 30, l: 60};
+    const W = opts.width || 960, H = opts.height || 280, m = {t: 12, r: opts.right ?? 96, b: 30, l: 60};
     const iw = W - m.l - m.r, ih = H - m.t - m.b;
     const xs = [], ys = [];
     for (const s of series) for (const [x, y] of s.points) { if (isNum(y)) { xs.push(+x); ys.push(y); } }
@@ -880,6 +880,11 @@ body:has(#chat-bar){padding-bottom:84px}
 .chat-msg .tbl{overflow-x:auto}.chat-msg table{border-collapse:collapse;font-size:12.5px;width:auto}
 .chat-msg :is(th,td){border:1px solid var(--grid);padding:4px 8px;text-align:left;vertical-align:top;white-space:normal;overflow-wrap:normal}
 .chat-msg th{font-size:inherit;font-weight:600;color:var(--ink);letter-spacing:0;text-transform:none;cursor:default;user-select:text}
+.chat-chart{margin:4px 0 10px;border:1px solid var(--grid);border-radius:6px;padding:8px 10px}
+.chat-chart figcaption{font-size:12.5px;font-weight:600;color:var(--ink);margin-bottom:6px}
+.chat-drawing{color:var(--muted);font-size:12px;font-style:italic}.tip{z-index:16}
+.card.chat-about{outline:2px solid var(--s1);outline-offset:2px}
+.chat-bar.about{width:min(680px,calc(100vw - 24px));border-color:var(--s1)}
 .chat-work{display:flex;align-items:center;gap:8px;min-height:20px;margin-top:4px}
 .chat-dots{display:inline-flex;gap:4px}
 .chat-dots i{width:6px;height:6px;border-radius:50%;background:var(--s1);animation:fa-chat-dot 1.2s infinite ease-in-out}
@@ -967,6 +972,44 @@ CHAT_JS = r"""
       else if (m[10] || m[11]) parent.append(wrap('em', m[10] || m[11]));
       else parent.append(link(m[12], a => a.append(m[12]))); }
     plain(parent, text.slice(at)); };
+  // Charts: a ```chart block carries data only (CHART_HINT in live/chat.py says how it is written), and the page draws it
+  // with the same functions as its own charts. A block that breaks a rule here stays a code block.
+  const fin = v => typeof v === 'number' && Number.isFinite(v), must = ok => { if (!ok) throw new Error('not a chart'); };
+  const list = (v, lo, hi) => { must(Array.isArray(v) && v.length >= lo && v.length <= hi); return v; };
+  const label = v => { const s = (fin(v) ? String(v) : typeof v === 'string' ? v : '').trim().slice(0, 60); must(s); return s; };
+  const FMT = {percent: v => FA.num(v, Math.abs(v) < 10 ? 2 : 1) + '%', usd: v => FA.money(v, Math.abs(v) < 1000 ? 2 : 0),
+    number: v => v.toLocaleString('en-US', {maximumFractionDigits: Math.abs(v) < 10 ? 3 : 1})};
+  const day = x => { must(typeof x === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(x)); const t = Date.parse(x);
+    must(fin(t) && new Date(t).toISOString().slice(0, 10) === x); return t; };
+  const pairs = items => items.map(p => { list(p, 2, 2); must(fin(p[1])); return {label: label(p[0]), value: p[1]}; });
+  const DRAW = {
+    line: (box, s, fmt, width) => { const series = list(s.series, 1, 8), bands = list(s.bands || [], 0, 4), rows = [...series, ...bands].map(r => { must(r); return list(r.points, 2, 400); });
+      const xIsDate = typeof (rows[0][0] || [])[0] === 'string';
+      const read = (pts, n) => pts.map(p => { list(p, n, n); const x = xIsDate ? day(p[0]) : p[0]; must(fin(x));
+        const ys = p.slice(1); must(ys.every(y => y === null || fin(y))); return [x, ...ys]; }).sort((a, b) => a[0] - b[0]);
+      const lines = series.map(r => { const points = read(r.points, 2); must(points.filter(p => p[1] !== null).length > 1); return {name: label(r.name), points, area: s.area === true}; });
+      const shades = bands.map((b, i) => { const pts = read(b.points, 3), name = label(b.name);
+        return {name, legend: name, color: FA.S[(series.length + i) % 8], lo: pts.map(p => [p[0], p[1]]), hi: pts.map(p => [p[0], p[2]])}; });
+      const xs = [...lines.flatMap(l => l.points), ...shades.flatMap(b => b.lo)].map(p => p[0]), span = Math.max(...xs) - Math.min(...xs); must(span > 0);
+      const near = xIsDate && span < 150 * 864e5;   // months alone would repeat: name the day
+      const at = [...new Set(xs)].sort((a, b) => a - b), every = Math.ceil(at.length / 6);   // short spans: labels sit on the data's own days
+      FA.lines(box, {xTicks: near ? at.filter((_, i) => i % every === 0) : undefined, series: lines, bands: shades, xIsDate, yFmt: fmt, zeroLine: s.zero === true, logY: s.log === true, endLabels: false, right: 28, width, height: 230,
+        xFmt: near ? x => new Date(x).toLocaleDateString('en-US', {month: 'short', day: 'numeric', timeZone: 'UTC'}) : xIsDate ? undefined : x => FMT.number(x),
+        tipFmt: near ? x => new Date(x).toLocaleDateString('en-US', {month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC'}) : undefined, aria: s.title});
+      if (lines.length === 1) return [s.title === lines[0].name ? '' : lines[0].name, ...shades.map(b => 'shaded: ' + b.name)]; },
+    bar: (box, s, fmt) => FA.bars(box, pairs(list(s.items, 1, 30)).map(p => ({label: p.label, share: p.value, text: fmt(p.value), color: p.value < 0 ? 'var(--down)' : FA.S[0]}))),
+    donut: (box, s, fmt) => { const parts = pairs(list(s.items, 2, 8)); must(parts.every(p => p.value >= 0) && parts.filter(p => p.value > 0).length > 1); FA.donut(box, parts, '', fmt); },
+    heatmap: (box, s, fmt) => { const rows = list(s.rows, 1, 20).map(label), cols = list(s.cols, 1, 20).map(label), values = list(s.values, rows.length, rows.length);
+      values.forEach(r => must(list(r, cols.length, cols.length).every(v => v === null || fin(v)))); must(values.flat().some(fin));
+      FA.heatmap(box, {rows, cols, values, fmt, diverging: s.diverging === true}); }};
+  const figure = text => { try { const s = JSON.parse(text); must(s && Object.hasOwn(DRAW, s.type)); const title = label(s.title);
+      must(s.format === undefined || Object.hasOwn(FMT, s.format)); const n = el('figure', 'chat-chart'), box = el('div');
+      const extra = DRAW[s.type](box, {...s, title}, FMT[s.format || 'number'], Math.max(320, Math.min(620, (log.clientWidth || 600) - 52))) || [];
+      n.setAttribute('aria-label', title); n.append(el('figcaption', null, [title, ...extra.filter(Boolean)].join(' · ')), box); return n;
+    } catch (err) { return null; } };
+  // While an answer streams it is redrawn at every word; a chart already drawn is moved, not drawn again.
+  let ink = {open: false, had: new Map(), has: new Map()};
+  const chart = text => { let k = text; while (ink.has.has(k)) k += '\n'; const n = ink.had.has(k) ? ink.had.get(k) : figure(text); ink.has.set(k, n); return n; };
   const FENCE = /^\s{0,3}(`{3,}|~{3,})/, HEAD = /^ {0,3}(#{1,6})\s+(.+?)\s*#*\s*$/, RULE = /^ {0,3}([-*_])(?:\s*\1){2,}\s*$/, QUOTE = /^ {0,3}>\s?/,
     ITEM = /^(\s*)([-*+•]|\d{1,9}[.)])(\s+)(.*)$/, DELIM = /^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$/;
   const cells = l => l.trim().replace(/^\|/, '').replace(/(?<!\\)\|$/, '').split(/(?<!\\)\|/).map(c => c.trim());
@@ -980,7 +1023,11 @@ CHAT_JS = r"""
       if (!l.trim()) { i++; continue; }
       if ((m = FENCE.exec(l))) { const code = [], end = new RegExp('^\\s{0,3}' + m[1][0] + '{' + m[1].length + ',}\\s*$');
         for (i++; i < ls.length && !end.test(ls[i]); i++) code.push(ls[i]);
-        i++; const pre = el('pre'); pre.append(el('code', null, code.join('\n'))); parent.append(pre); continue; }
+        const shut = i++ < ls.length;
+        if (/^chart$/i.test(l.slice(m[0].length).trim())) {
+          if (!shut && ink.open) { parent.append(el('p', 'chat-drawing', 'Drawing a chart…')); continue; }
+          const n = chart(code.join('\n')); if (n) { parent.append(n); continue; } }
+        const pre = el('pre'); pre.append(el('code', null, code.join('\n'))); parent.append(pre); continue; }
       if ((m = HEAD.exec(l))) { const h = el(m[1].length < 3 ? 'h4' : 'h5'); inline(h, m[2]); parent.append(h); i++; continue; }
       if (RULE.test(l)) { parent.append(el('hr')); i++; continue; }
       if (depth < 8 && QUOTE.test(l)) { const inner = []; while (i < ls.length && QUOTE.test(ls[i])) inner.push(ls[i++].replace(QUOTE, ''));
@@ -1013,7 +1060,7 @@ CHAT_JS = r"""
   // An answer's text is redrawn as it streams, but its dots stay in place, so their animation never restarts.
   const fill = (n, m) => { const [body, work] = n.children, parts = el('div');
     if (m.note) parts.append(el('p', 'note', m.note));
-    if (m.a) md(parts, m.a);
+    if (m.a) { ink = {open: m.open, had: n.charts || new Map(), has: new Map()}; md(parts, m.a); n.charts = ink.has; }
     if (m.error) parts.append(el('p', 'err', m.error));
     body.replaceChildren(...parts.childNodes); work.hidden = !m.open; work.lastChild.textContent = m.status || ''; };
   const view = m => { const n = el('div', 'chat-msg ' + ('q' in m ? 'q' : 'a'));
@@ -1028,7 +1075,10 @@ CHAT_JS = r"""
   const redrawLast = () => { const follow = log.scrollHeight - log.scrollTop - log.clientHeight < 40;   // unless scrolled up to read
     fill(log.lastElementChild, chat.msgs[chat.msgs.length - 1]); if (follow) log.scrollTop = log.scrollHeight; };
   const sync = () => { const shut = off || chat.expired;
-    input.disabled = shut; sendBtn.disabled = shut || busy; input.placeholder = off ? OFF : chat.expired ? READ : ON;
+    input.disabled = shut; sendBtn.disabled = shut || busy;
+    // the question box itself says what it will ask about: a card or tile that was double-clicked
+    const t = shut ? null : subjectOf(card), hint = t ? `Ask a question about “${t.length > 48 ? t.slice(0, 47).trim() + '…' : t}”` : ON;
+    input.placeholder = off ? OFF : chat.expired ? READ : hint; input.setAttribute('aria-label', hint); bar.classList.toggle('about', !!t);
     newBtn.disabled = busy; pastBtn.disabled = busy || off; log.setAttribute('aria-busy', String(busy));
     bar.classList.toggle('off', off); bar.title = off ? OFF : ''; stopBtn.hidden = !busy;
     bar.classList.toggle('open', !panel.hidden); };
@@ -1038,12 +1088,17 @@ CHAT_JS = r"""
   // A stat tile is asked about by its label, sent as "tile:<label>"; tiles are drawn after load, so the server cannot name them.
   const TILE = 'tile:', tileLabel = k => k.textContent.split(/\s+/).join(' ').trim();
   const titleOf = c => { if (c && NAMES[c.id]) return NAMES[c.id];
-    const h = c && (c.querySelector(':scope > h2') || c.querySelector('h2')); if (!h) return null; const t = h.cloneNode(true);
+    const h = c && (c.querySelector(':scope > h2') || c.querySelector('h2, h3')); if (!h) return null; const t = h.cloneNode(true);
     t.querySelectorAll('button, .live-chip, .static-chip').forEach(x => x.remove()); return t.textContent.split(' · ')[0].trim() || null; };
-  const subjectOf = id => { if (!id) return null; if (id.startsWith(TILE)) return id.slice(TILE.length) || null;
+  // A card with no id, or drawn after load (data-drawn), is unknown to the server and is sent as "card:<title>".
+  const CARD = 'card:', keyOf = c => { if (c.id && !('drawn' in c.dataset)) return c.id; const t = titleOf(c); return t && CARD + t; };
+  const subjectOf = id => { if (!id) return null; for (const p of [TILE, CARD]) if (id.startsWith(p)) return id.slice(p.length) || null;
     const c = document.getElementById(id); return c && c.classList.contains('card') ? titleOf(c) : null; };
-  const setCard = id => { const t = subjectOf(id);
-    card = t ? id : null; about.textContent = t ? 'About: ' + t : ''; ctx.hidden = !t; };
+  // The card in question is outlined on the page, named in the panel's title bar and named in the question box.
+  const setCard = (id, node) => { const t = subjectOf(id);
+    card = t ? id : null; about.textContent = t ? 'About: ' + t : ''; ctx.hidden = !t;
+    document.querySelectorAll('.card.chat-about').forEach(c => c.classList.remove('chat-about'));
+    const c = t && (node || document.getElementById(id)); if (c && c.classList.contains('card')) c.classList.add('chat-about'); sync(); };
   const grow = () => { input.style.height = 'auto'; input.style.height = Math.min(input.scrollHeight, 132) + 'px'; };
   // Floating: the panel sits where it was dragged and holds the question box; docked, both sit at the bottom of the page.
   const FLOAT = 'fa-chat-float', narrow = matchMedia('(max-width:600px)'), clamp = (v, lo, hi) => Math.max(lo, Math.min(v, Math.max(lo, hi)));
@@ -1103,9 +1158,11 @@ CHAT_JS = r"""
     try { const {chats} = await get(url); if (mine !== asked) return;
       if (chats.length) past.replaceChildren(...chats.map(rowOf)); else say('No past chats on this page yet.'); }
     catch (err) { if (mine === asked) say('Could not load past chats.'); } };
-  const open = id => { if (id !== undefined) { if (id && !busy && older()) chat = blank();   // the card is this build's, not the old chat's
-      setCard(id); shutPast(); }
+  const open = (id, node) => { if (id !== undefined) { if (id && !busy && older()) chat = blank();   // the card is this build's, not the old chat's
+      setCard(id, node); shutPast(); }
     panel.hidden = false; place(); draw(); sync(); if (!input.disabled) input.focus(); };
+  // A double-click that selected a word keeps it selected to copy: the card is only made ready in the question box.
+  const ready = (id, node) => { if (!busy && older()) { if (!panel.hidden) return; chat = blank(); draw(); } setCard(id, node); };
   const close = () => { if (floating()) keepPos(); panel.hidden = true; shutPast(); place(); sync(); };
   const fail = status => ({409: 'A question is already running for this page. Wait for it, or press Stop.',
     413: 'That question is over 4,000 characters. Shorten it and ask again.',
@@ -1153,25 +1210,27 @@ CHAT_JS = r"""
   newBtn.addEventListener('click', () => { if (busy) return; setCard(null); start(blank()); if (!input.disabled) input.focus(); });
   pastBtn.addEventListener('click', () => { if (past.hidden) showPast(); else shutPast(); });
   // Esc closes the panel and keeps the conversation; an open chart or modal takes Esc first.
-  document.addEventListener('keydown', e => { if (e.key === 'Escape' && !panel.hidden && !(window.FA && FA.overlayOpen())) close(); });
+  // With the panel closed, Esc drops the card the question box was ready to ask about.
+  document.addEventListener('keydown', e => { if (e.key !== 'Escape' || FA.overlayOpen()) return; if (!panel.hidden) close(); else if (card) setCard(null); });
   // A double-click on a card or a stat tile opens the panel about it: its heading always, and anywhere else in it
-  // (background, padding, a chart) unless the double-click selected a word or number, which stays selected to copy.
+  // (background, padding, a chart). If the double-click selected a word or number, the word stays selected to copy and
+  // the panel stays as it was; the question box alone says it is ready to ask about the card.
   // Each heading's tooltip says so.
-  const HEADS = '.card[id] > h2, #summary-card .summary-head, #tiles .tile .k';
+  const HEADS = '.card > h2, #summary-card .summary-head, #tiles .tile .k';
   const headOf = t => { const h = t.closest(HEADS); if (!h) return null;
     if (h.matches('#tiles .tile .k')) { const l = tileLabel(h); return l ? {h, id: TILE + l, tip: 'Double-click to ask Claude about this tile'} : null; }
-    const c = h.closest('.card[id]'); return c ? {h, id: c.id, tip: 'Double-click to ask Claude about this card'} : null; };
+    const c = h.closest('.card'); return c && keyOf(c) ? {h, node: c, id: keyOf(c), tip: 'Double-click to ask Claude about this card'} : null; };
   document.addEventListener('mouseover', e => { const t = e.target instanceof Element ? e.target : null, x = t && headOf(t);
     if (x && !x.h.title) x.h.title = x.tip; });
-  document.querySelectorAll('.card[id] > h2, #summary-card .summary-head').forEach(h => { const x = headOf(h); if (x && !h.title) h.title = x.tip; });
+  document.querySelectorAll('.card > h2, #summary-card .summary-head').forEach(h => { const x = headOf(h); if (x && !h.title) h.title = x.tip; });
   document.addEventListener('dblclick', e => { const t = e.target instanceof Element ? e.target : e.target && e.target.parentElement;
-    if (!t || off || (window.FA && FA.overlayOpen())) return;
+    if (!t || off || FA.overlayOpen()) return;
     if (t.closest('input, textarea, select, button, a, [contenteditable]:not([contenteditable=false]), #chat-panel, #chat-bar, .overlay, .tour-card')) return;
-    const x = headOf(t); if (x) return open(x.id);
-    if ((getSelection() || '').toString().trim()) return;
+    const x = headOf(t); if (x) return open(x.id, x.node);
+    const go = (getSelection() || '').toString().trim() ? ready : open;
     const tile = t.closest('#tiles .tile'), k = tile && tile.querySelector('.k'), l = k && tileLabel(k);
-    if (l) return open(TILE + l);
-    const c = t.closest('.card[id]'); if (c) open(c.id); });
+    if (l) return go(TILE + l);
+    const c = t.closest('.card'), id = c && keyOf(c); if (id) go(id, c); });
   const goOff = () => { off = true; sync(); };
   document.addEventListener('fa:server-gone', goOff);
   if (window.LIVE_GONE) off = true;
