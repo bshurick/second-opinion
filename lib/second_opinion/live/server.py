@@ -25,7 +25,7 @@ from second_opinion import config, market
 from second_opinion import page as page_mod
 from second_opinion.brokers import router
 from second_opinion.live import clock, derive
-from second_opinion.live.chat import Busy, ChatPage, ChatRunner, ChatStore, aws_env
+from second_opinion.live.chat import CHAT_ID, Busy, ChatPage, ChatRunner, ChatStore, aws_env
 
 log = logging.getLogger(__name__)
 
@@ -146,7 +146,7 @@ class LiveApp:
         self.quotes = quotes
         self.hub_loader = hub_loader
         self.prev_loader = prev_loader
-        self.chat = chat if chat is not None else ChatRunner(ChatStore(config.data_dir() / "live" / "chat.json"))
+        self.chat = chat if chat is not None else ChatRunner(ChatStore(config.data_dir() / "live" / "chats"))
         self.heartbeat = HEARTBEAT
         self._lock = threading.Lock()
         self._pages: dict[str, _Entry] = {}
@@ -165,9 +165,7 @@ class LiveApp:
     def register(self, page: Page) -> dict:
         """Add or replace a page. A replaced page's open streams get ``{"reload": true}`` so its tabs load the new build.
 
-        A kept chat session about another build of the page is dropped (with any running question); one about this
-        same build (the page re-registered after a server restart) is kept, though a replaced page's running
-        question still stops.
+        A replaced page's running question stops. Its chats are kept: each records the build it is about.
 
         Returns ``{"replaced": bool, "connected": <open streams on that page before the reload>}``.
         """
@@ -181,10 +179,7 @@ class LiveApp:
                 for q in subs:
                     q.put({"reload": True})
             connected = len(subs)
-        kept, build = self.chat.stored_build(page.name)
-        if kept and build != page.built_at.isoformat():
-            self.chat.forget(page.name)
-        elif replaced:
+        if replaced:
             self.chat.cancel(page.name)
         self._wake.set()
         return {"replaced": replaced, "connected": connected}
@@ -460,6 +455,8 @@ def _handler(app: LiveApp):
                 return self._index()
             if rest == "stream":
                 return self._stream((query.get("page") or [""])[0])
+            if rest == "chat":
+                return self._past_chats(query)
             with app._lock:
                 entry = app._pages.get(rest)
             if entry is None:
@@ -567,6 +564,16 @@ def _handler(app: LiveApp):
                 return None
             return entry
 
+        def _past_chats(self, query: dict) -> None:
+            """The page's saved chats, or with ``id`` the messages of one."""
+            name, ident = ((query.get(k) or [""])[0] for k in ("page", "id"))
+            with app._lock:
+                known = name in app._pages
+            found = known and (app.chat.chat(name, ident) if ident else {"chats": app.chat.chats(name)})
+            if not found:
+                return self._not_found()
+            self._send(200, json.dumps(found), "application/json")
+
         def _chat(self, name: str) -> None:
             entry = self._chat_entry(name)
             if entry is None:
@@ -579,11 +586,13 @@ def _handler(app: LiveApp):
                 return self._send(413, "body too large")
             try:
                 body = json.loads(self.rfile.read(length) or b"{}")
-                question, card, new = body["question"], body.get("card"), bool(body.get("new"))
+                question, card, chat_id = body["question"], body.get("card"), body.get("chat")
                 if not isinstance(question, str) or not question.strip():
                     raise ValueError("question must be a non-empty string")
                 if card is not None and not isinstance(card, str):
                     raise ValueError("card must be a string or null")
+                if chat_id is not None and not (isinstance(chat_id, str) and CHAT_ID.match(chat_id)):
+                    raise ValueError("chat must be 8 to 64 letters, digits or hyphens")
             except (KeyError, TypeError, ValueError, AttributeError) as exc:
                 return self._send(400, f"bad question: {exc}")
             if len(question) > MAX_QUESTION:
@@ -613,7 +622,7 @@ def _handler(app: LiveApp):
                 self._event(ev)
 
             try:
-                app.chat.ask(page, question, card, new, emit)
+                app.chat.ask(page, question, card, chat_id, emit)
             except Busy:
                 if not started:
                     self._send(409, "a question is already running for this page")
@@ -635,6 +644,11 @@ def _handler(app: LiveApp):
             name = (r[1].get("page") or [""])[0]
             if self._chat_entry(name) is None:
                 return
+            ident = (r[1].get("id") or [""])[0]
+            if ident:   # delete that saved chat; without an id, stop the running question
+                if not app.chat.delete(name, ident):
+                    return self._not_found()
+                return self._send(200, json.dumps({"ok": True}), "application/json")
             cancelled = app.chat.cancel(name)
             self._send(200, json.dumps({"ok": True, "cancelled": cancelled}), "application/json")
 

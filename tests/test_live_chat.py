@@ -4,9 +4,13 @@ from __future__ import annotations
 import json
 import os
 import sys
+import threading
+import time
 import types
 from fnmatch import fnmatchcase
 from pathlib import Path
+
+import pytest
 
 from second_opinion.live import chat
 
@@ -180,60 +184,40 @@ def test_parse_line_maps_stream_json():
     assert p(json.dumps({"type": "assistant"})) == []
 
 
-def test_chat_store_round_trips_and_clears(tmp_path):
-    p = tmp_path / "sub" / "chat.json"
-    s = chat.ChatStore(p)
-    assert s.get("market") is None
-    s.set("market", "sid1", "session")
-    assert chat.ChatStore(p).get("market") == {"id": "sid1", "mode": "session"}
-    assert (p.stat().st_mode & 0o777) == 0o600
-    s.set("brief", "sid2", "page", "2026-12-20T09:00:00-05:00")
-    assert chat.ChatStore(p).get("brief") == {"id": "sid2", "mode": "page", "build": "2026-12-20T09:00:00-05:00"}
-    s.clear("market")
-    assert s.get("market") is None
-    assert chat.ChatStore(p).get("market") is None
+def _saved(id, **over):
+    return {"id": id, "build": "B1", "started": "t", "session": "s-" + id, "mode": "session", "cwd": "/w", "expired": False,
+            "msgs": [{"q": "Why  is\n" + id + "?", "about": None}, {"a": "Because.", "note": None, "error": None}], **over}
 
 
-def test_chat_store_tolerates_a_corrupt_file(tmp_path):
-    p = tmp_path / "chat.json"
-    p.write_text("{not json")
-    s = chat.ChatStore(p)
-    assert s.get("market") is None
-    s.set("market", "x", "page")
-    assert chat.ChatStore(p).get("market") == {"id": "x", "mode": "page"}
+def test_chat_store_lists_reads_and_deletes_each_pages_chats(tmp_path):
+    folder = tmp_path / "live" / "chats"
+    s = chat.ChatStore(folder)
+    assert s.list("market") == [] and s.get("market", "chat-one") is None
+    s.put("market", _saved("chat-one"))
+    s.put("market", _saved("chat-two", build="B2", expired=True))
+    s.put("brief", _saved("chat-three"))
+    s = chat.ChatStore(folder)   # another process
+    assert [(c["id"], c["title"], c["questions"], c["build"], c["expired"]) for c in s.list("market")] == [
+        ("chat-two", "Why is chat-two?", 1, "B2", True), ("chat-one", "Why is chat-one?", 1, "B1", False)]
+    s.put("market", s.get("market", "chat-one"))   # used again: first in the list, not twice
+    assert [c["id"] for c in s.list("market")] == ["chat-one", "chat-two"]
+    assert ((folder / "market.json").stat().st_mode & 0o777) == 0o600
+    assert s.delete("market", "chat-one") and not s.delete("market", "chat-one")
+    assert [c["id"] for c in s.list("market")] == ["chat-two"] and len(s.list("brief")) == 1
 
 
-def _fake_run(stdout, returncode=0):
-    def run(argv, **kw):
-        assert argv[1:] == ["auth", "status"]
-        assert kw["env"] == {"A": "1"}
-        return types.SimpleNamespace(stdout=stdout, returncode=returncode)
-    return run
+def test_chat_store_keeps_the_most_recent_and_tolerates_a_corrupt_file(tmp_path):
+    s = chat.ChatStore(tmp_path)
+    (tmp_path / "market.json").write_text("{not json")
+    assert s.list("market") == []
+    for i in range(chat.MAX_CHATS + 2):
+        s.put("market", _saved(f"chat-{i:04}"))
+    ids = [c["id"] for c in s.list("market")]
+    assert len(ids) == chat.MAX_CHATS and ids[0] == f"chat-{chat.MAX_CHATS + 1:04}" and "chat-0001" not in ids
 
-
-def test_login_method_reads_auth_status():
-    ok = json.dumps({"loggedIn": True, "authMethod": "claude.ai"})
-    assert chat.login_method(run=_fake_run(ok), env={"A": "1"}) == "claude.ai"
-    assert chat.login_method(run=_fake_run(json.dumps({"loggedIn": False})), env={"A": "1"}) is None
-    assert chat.login_method(run=_fake_run(ok, returncode=1), env={"A": "1"}) is None
-    assert chat.login_method(run=_fake_run("garbage"), env={"A": "1"}) is None
-
-    def boom(argv, **kw):
-        raise FileNotFoundError
-
-    assert chat.login_method(run=boom, env={"A": "1"}) is None
-
-
-# --- ChatRunner, against tests/fixtures/fake_claude.py ---
-
-import sys
-import threading
-import time
-from pathlib import Path
-
-import pytest
 
 FAKE = Path(__file__).parent / "fixtures" / "fake_claude.py"
+CHAT_ID = "chat-0001"
 NOTE = "Answering from the page's data; the session that built it could not be resumed."
 
 
@@ -265,7 +249,7 @@ class Rig:
         self.claude = tmp_path / "claude"
         self.claude.write_text(f'#!/bin/sh\nexec "{sys.executable}" "{FAKE}" "$@"\n')
         self.claude.chmod(0o755)
-        self.store = chat.ChatStore(tmp_path / "chat.json")
+        self.store = chat.ChatStore(tmp_path / "chats")
         self.logins = []
         base = {"PATH": "/usr/bin:/bin", "FAKE_CLAUDE_SCRIPT": str(tmp_path / "script.json"),
                 "FAKE_CLAUDE_LOG": str(self.log)}
@@ -287,10 +271,14 @@ class Rig:
             aws_env=aws_env or {},
         )
 
-    def ask(self, question="Why?", card=None, new=False, page=None):
+    def ask(self, question="Why?", card=None, chat_id=CHAT_ID, page=None):
         events = []
-        self.runner.ask(page or self.page(), question, card, new, events.append)
+        self.runner.ask(page or self.page(), question, card, chat_id, events.append)
         return events
+
+    def session(self, chat_id=CHAT_ID):
+        rec = self.store.get("market", chat_id)
+        return rec["session"], rec["mode"], rec["build"]
 
     def calls(self):
         if not self.log.exists():
@@ -312,7 +300,7 @@ def test_first_question_forks_then_follow_up_resumes(tmp_path):
     first = rig.ask(card="flows")
     assert [e["text"] for e in first if e["type"] == "text"] == ["Hel", "lo"]
     assert _ends(first) == {"type": "done", "mode": "session"}
-    assert rig.store.get("market") == {"id": "F1", "mode": "session", "build": "2026-12-20 10:00"}
+    assert rig.session() == ("F1", "session", "2026-12-20 10:00")
     second = rig.ask("And?")
     assert {"type": "status", "text": "Looking something up…"} in second
     assert _ends(second) == {"type": "done", "mode": "session"}
@@ -334,7 +322,7 @@ def test_unresumable_session_falls_back_to_page_mode(tmp_path):
     assert events[0] == {"type": "status", "text": NOTE}
     assert kinds[1:] == ["text", "done"]
     assert events[-1] == {"type": "done", "mode": "page"}
-    assert rig.store.get("market") == {"id": "P1", "mode": "page", "build": "2026-12-20 10:00"}
+    assert rig.session() == ("P1", "page", "2026-12-20 10:00")
     second = rig.calls()[1]["argv"]
     assert "--resume" not in second
     prompt = second[second.index("--append-system-prompt") + 1]
@@ -457,7 +445,7 @@ def _wait_for_call(rig, n=1):
 def test_busy_and_cancel(tmp_path):
     rig = Rig(tmp_path, {"fork": {"lines": [_init("F1"), _text("a"), {"sleep": 10}, _result()]}})
     events = []
-    t = threading.Thread(target=rig.runner.ask, args=(rig.page(), "Why?", None, False, events.append))
+    t = threading.Thread(target=rig.runner.ask, args=(rig.page(), "Why?", None, CHAT_ID, events.append))
     t.start()
     _wait_for_call(rig)
     with pytest.raises(chat.Busy):
@@ -480,8 +468,9 @@ def test_broken_pipe_kills_the_process_and_releases_the_page(tmp_path):
         raise BrokenPipeError
 
     start = time.monotonic()
-    rig.runner.ask(rig.page(), "Why?", None, False, emit)
+    rig.runner.ask(rig.page(), "Why?", None, CHAT_ID, emit)
     assert time.monotonic() - start < 2
+    assert rig.runner.chat("market", CHAT_ID)["msgs"][-1] == {"a": "a", "note": None, "error": chat.CLOSED}
     assert _ends(rig.ask()) == {"type": "done", "mode": "session"}
 
 
@@ -495,14 +484,42 @@ def test_garbage_and_early_exit_end_in_one_error(tmp_path):
     assert _ends(rig.ask(page=rig.page(session_id=None))) == {"type": "done", "mode": "page"}
 
 
-def test_new_drops_the_chat_session_and_forget_clears_it(tmp_path):
-    rig = Rig(tmp_path, {"fork": {"lines": [_init("F1"), _text("x"), _result()]},
-                         "resume": {"lines": [_init("F1"), _text("y"), _result()]}})
-    rig.ask()
-    rig.ask("Again", new=True)
+def test_each_chat_has_its_own_session_and_transcript(tmp_path):
+    rig = Rig(tmp_path, {"fork": {"lines": [_init("F1"), _text("x **y**"), _result()]},
+                         "resume": {"lines": [_init("F1"), _text("z"), _result()]}})
+    rig.ask(card="flows")
+    rig.ask("Another", chat_id="chat-0002")
     assert "--fork-session" in rig.calls()[1]["argv"]
-    rig.runner.forget("market")
-    assert rig.store.get("market") is None
+    rig.ask("Back to the first")
+    assert "--fork-session" not in rig.calls()[2]["argv"]
+    assert [c["id"] for c in rig.runner.chats("market")] == [CHAT_ID, "chat-0002"]
+    got = rig.runner.chat("market", CHAT_ID)
+    assert got["msgs"] == [
+        {"q": "Why?", "about": "Flows"}, {"a": "x **y**", "note": None, "error": None},
+        {"q": "Back to the first", "about": None}, {"a": "z", "note": None, "error": None}]
+    assert "session" not in got and "cwd" not in got   # the page has no use for them
+
+
+def test_a_refused_first_question_saves_no_chat(tmp_path):
+    rig = Rig(tmp_path, {})
+    rig.method = None
+    assert _ends(rig.ask())["type"] == "error"
+    assert rig.runner.chats("market") == []
+
+
+def test_deleting_a_running_chat_stops_it_and_it_stays_deleted(tmp_path):
+    rig = Rig(tmp_path, {"fork": {"lines": [_init("F1"), _text("a"), {"sleep": 10}, _result()]}})
+    events = []
+    t = threading.Thread(target=rig.runner.ask, args=(rig.page(), "Why?", None, CHAT_ID, events.append))
+    t.start()
+    deadline = time.monotonic() + 5
+    while not events:
+        assert time.monotonic() < deadline, "no answer text"
+        time.sleep(0.02)
+    assert rig.runner.delete("market", CHAT_ID) is True
+    t.join(5)
+    assert not t.is_alive() and _ends(events)["message"] == "Stopped."
+    assert rig.runner.chats("market") == [] and rig.runner.delete("market", CHAT_ID) is False
 
 
 def test_session_mode_is_told_how_to_run_scripts(tmp_path):
@@ -532,7 +549,7 @@ def test_slow_tool_work_after_the_session_starts_is_not_a_resume_failure(tmp_pat
     assert {"type": "text", "text": "slow answer"} in events
     assert _ends(events) == {"type": "done", "mode": "session"}
     assert len(rig.calls()) == 1
-    assert rig.store.get("market") == {"id": "F1", "mode": "session", "build": "2026-12-20 10:00"}
+    assert rig.session() == ("F1", "session", "2026-12-20 10:00")
 
 
 def test_an_error_after_the_session_starts_does_not_fall_back(tmp_path):
@@ -543,7 +560,7 @@ def test_an_error_after_the_session_starts_does_not_fall_back(tmp_path):
     events = rig.ask()
     assert events == [{"type": "error", "message": "Overloaded"}]
     assert len(rig.calls()) == 1
-    assert rig.store.get("market") == {"id": "F1", "mode": "session", "build": "2026-12-20 10:00"}
+    assert rig.session() == ("F1", "session", "2026-12-20 10:00")
 
 
 def test_error_result_without_a_message_says_claude_could_not_answer(tmp_path):
@@ -552,16 +569,40 @@ def test_error_result_without_a_message_says_claude_could_not_answer(tmp_path):
     assert events == [{"type": "error", "message": "Claude could not answer."}]
 
 
-def test_a_stored_session_about_another_build_is_ignored(tmp_path):
-    rig = Rig(tmp_path, {"fork": {"lines": [_init("F2"), _text("x"), _result()]},
-                         "resume": {"lines": [_init("OLD"), _text("stale"), _result()]}})
-    rig.store.set("market", "OLD", "session", "2026-12-19 10:00")
-    events = rig.ask()
-    assert _ends(events) == {"type": "done", "mode": "session"}
+def _old_chat(rig, **over):
+    rig.store.put("market", _saved("chat-old1", build="2026-12-19 10:00", session="OLD", cwd=str(rig.tmp), **over))
+
+
+def test_a_chat_about_an_earlier_build_continues_its_own_session(tmp_path):
+    rig = Rig(tmp_path, {"resume": {"lines": [_init("OLD"), _text("still"), _result()]}})
+    _old_chat(rig)
+    page = rig.page()
+    page.session_cwd = "/nowhere"   # the new build's folder; the old session resumes from its own
+    assert _ends(rig.ask(chat_id="chat-old1", page=page)) == {"type": "done", "mode": "session"}
     (call,) = rig.calls()
-    assert call["argv"][call["argv"].index("--resume") + 1] == "S1" and "--fork-session" in call["argv"]
-    assert rig.logins == [str(rig.claude)]
-    assert rig.store.get("market") == {"id": "F2", "mode": "session", "build": "2026-12-20 10:00"}
+    assert call["argv"][call["argv"].index("--resume") + 1] == "OLD" and "--fork-session" not in call["argv"]
+    assert call["cwd"] == str(Path(tmp_path).resolve())
+    assert "built 2026-12-19 10:00" in call["stdin"] and "rebuilt 2026-12-20 10:00" in call["stdin"]
+    assert rig.logins == [str(rig.claude)]   # possibly days later: the login is checked again
+    assert rig.runner.chat("market", "chat-old1")["build"] == "2026-12-19 10:00"
+
+
+def test_an_earlier_chat_whose_session_is_gone_becomes_read_only(tmp_path):
+    # what claude 2.x prints for --resume with a session it no longer has
+    gone = {"type": "result", "is_error": True, "errors": ["No conversation found with session ID: OLD"]}
+    rig = Rig(tmp_path, {"resume": {"lines": [gone], "exit": 1}, "fresh": {"lines": [_init("P1"), _text("no"), _result()]}})
+    _old_chat(rig)
+    for _ in range(2):
+        assert rig.ask(chat_id="chat-old1") == [{"type": "error", "message": chat.EXPIRED, "expired": True}]
+    assert len(rig.calls()) == 1   # never answered from the new build, and not tried again
+    assert rig.runner.chat("market", "chat-old1")["expired"] is True
+
+
+def test_another_failure_leaves_an_earlier_chat_open(tmp_path):
+    rig = Rig(tmp_path, {"resume": {"lines": [_result(True, "Overloaded")], "exit": 1}})
+    _old_chat(rig)
+    assert rig.ask(chat_id="chat-old1") == [{"type": "error", "message": "Overloaded"}]
+    assert rig.runner.chat("market", "chat-old1")["expired"] is False
 
 
 def _alive(pid):

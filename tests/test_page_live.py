@@ -516,7 +516,8 @@ def test_send_streams_answer_as_escaped_text(tmp_path) -> None:
     assert r["imgs"] == 0 and r["strong"] == ["bold"] and r["lis"] == ["one", "two"]
     assert "<img src=x onerror=alert(1)>" in r["text"] and "What is crowded?" in r["text"]
     assert r["method"] == "POST" and r["url"] == CHAT and r["ctype"] == "application/json"
-    assert r["body"] == {"question": "What is crowded?", "card": "pos-card", "new": True}
+    assert re.fullmatch(r"[0-9a-f]{32}", r["body"].pop("chat"))
+    assert r["body"] == {"question": "What is crowded?", "card": "pos-card"}
     assert r["stop"] and r["open"]
 
 
@@ -532,28 +533,28 @@ def test_page_mode_note_and_error_and_stop(tmp_path) -> None:
              "const del=__req.find(x=>x.method==='DELETE');"
              "return {note,err,shown,del:del&&{url:del.url,ctype:del.headers['Content-Type']},hidden:stop.hidden,"
              "last:document.getElementById('chat-log').lastElementChild.textContent,"
-             "news:__req.filter(x=>x.method==='POST').map(x=>JSON.parse(x.body).new)};")
+             "ids:__req.filter(x=>x.method==='POST').map(x=>JSON.parse(x.body).chat)};")
     r = _run(_chat_doc(), tmp_path, probe, FETCH)
     assert PAGE_NOTE in r["note"] and "From the page." in r["note"]
     assert "Chat needs the Claude app signed in." in r["err"]
     assert r["shown"] and r["hidden"]
     assert r["del"] == {"url": CHAT, "ctype": "application/json"}
     assert "partial" in r["last"] and "Stopped." in r["last"]
-    assert r["news"] == [True, False, False]
+    assert len(r["ids"]) == 3 and len(set(r["ids"])) == 1   # one conversation
 
 
 @requires_chrome
 def test_conversation_survives_reload(tmp_path) -> None:
     pre = FETCH + "sessionStorage.setItem('loads', String(+(sessionStorage.getItem('loads') || 0) + 1));"
     probe = ("if (sessionStorage.getItem('loads') === '1') { window.__events=[{type:'text',text:'Kept **answer**'},{type:'done',mode:'session'}];"
-             "await CHAT.send('kept question'); location.reload(); await new Promise(r => setTimeout(r, 5000)); }"
+             "await CHAT.send('kept question'); sessionStorage.setItem('first', JSON.parse(__req[0].body).chat); location.reload(); await new Promise(r => setTimeout(r, 5000)); }"
              "const log=document.getElementById('chat-log'),kept=log.textContent,strong=log.querySelectorAll('strong').length;"
              "document.getElementById('chat-new').click();const cleared=log.textContent,stored=JSON.stringify(sessionStorage);"
-             "await CHAT.send('fresh');return {kept,strong,cleared,stored,body:JSON.parse(__req[__req.length-1].body)};")
+             "await CHAT.send('fresh');return {kept,strong,cleared,stored,first:sessionStorage.getItem('first'),body:JSON.parse(__req[__req.length-1].body)};")
     r = _run(_chat_doc(), tmp_path, probe, pre, budget=12000)
     assert "kept question" in r["kept"] and "Kept answer" in r["kept"] and r["strong"] == 1
     assert "kept question" not in r["cleared"] and "kept question" not in r["stored"]
-    assert r["body"]["new"] is True and r["body"]["question"] == "fresh"
+    assert r["body"]["chat"] != r["first"] and r["body"]["question"] == "fresh"
 
 
 @requires_chrome
@@ -596,3 +597,170 @@ def test_double_click_on_the_headline_card_or_a_tile_opens_panel_about_it(tmp_pa
     assert r["tk"] and r["label"] and r["ka"] == "About: " + r["label"]
     assert r["ktip"] == "Double-click to ask Claude about this tile"
     assert r["card"] == "tile:" + r["label"]
+
+
+@requires_chrome
+def test_dots_show_from_send_until_the_answer_ends(tmp_path) -> None:
+    probe = ("window.__events=[];window.__hang=true;const run=CHAT.send('q');const log=document.getElementById('chat-log');"
+             "const work=()=>log.lastElementChild.querySelector('.chat-work'),state=()=>({on:!work().hidden&&work().getClientRects().length>0,"
+             "dots:work().querySelectorAll('.chat-dots i').length,label:work().querySelector('.chat-dots').getAttribute('aria-label'),busy:log.getAttribute('aria-busy')});"
+             "const sent=state(),node=work(),anim=getComputedStyle(node.querySelector('i')).animationName;"
+             "await new Promise(r=>setTimeout(r,50));window.__stop();await run;const ended=state();"
+             "window.__hang=false;window.__events=[{type:'status',text:'Looking something up…'},{type:'text',text:'a'},{type:'text',text:'b'}];"
+             "window.__hang=true;const again=CHAT.send('q2'),n2=work();await new Promise(r=>setTimeout(r,100));"
+             "const mid=state(),same=work()===n2,text=log.lastElementChild.textContent;window.__stop();await again;"
+             "return {sent,anim,ended,mid,same,text,past:document.getElementById('chat-past-btn').disabled};")
+    r = _run(_chat_doc(), tmp_path, probe, FETCH)
+    assert r["sent"] == {"on": True, "dots": 3, "label": "Claude is working", "busy": "true"}
+    assert r["anim"] == "fa-chat-dot"
+    assert not r["ended"]["on"] and r["ended"]["busy"] == "false"
+    assert r["mid"]["on"] and r["same"] and r["text"] == "ab", "the dots were redrawn, which restarts their animation"
+    assert not r["past"]
+
+
+MARKDOWN = """# Rates
+Plain *it* and __bold__ and ***both*** and ~~old~~ with `x < 1`.
+Costs $5 * 3 * 2, snake_case_name, \\*literal\\*.
+
+1. first
+   - nested **one**
+   - nested two
+2. second
+
+3. third
+
+| Name | Move |
+|:-----|-----:|
+| A \\| B | **1%** |
+| <b>C</b> | 2% |
+
+> quoted
+> more
+
+```python
+if a < b:
+    print("**raw**")
+```
+---
+[site](https://example.com/a_(b)) [bad](javascript:alert(1)) ![pic](https://example.com/p.png) https://example.com/x.
+"""
+
+
+@requires_chrome
+def test_answers_render_markdown_as_elements_without_markup(tmp_path) -> None:
+    probe = (f"window.__events=[{{type:'text',text:{json.dumps(MARKDOWN.replace(chr(92) * 2, chr(92)))}}},{{type:'done',mode:'session'}}];await CHAT.send('q');"
+             "const b=document.querySelector('#chat-log .chat-msg.a .md'),t=q=>[...b.querySelectorAll(q)].map(n=>n.textContent);"
+             "return {h:t('h4'),em:t('em'),strong:t('strong'),del:t('del'),code:t('p code'),pre:t('pre code'),ol:t(':scope > ol').length,"
+             "top:[...b.querySelectorAll(':scope > ol > li')].map(n=>n.firstChild.textContent),nested:t('ol > li > ul > li'),"
+             "th:t('th'),td:t('td'),align:[...b.querySelectorAll('td')].map(n=>n.style.textAlign),quote:t('blockquote'),hr:t('hr').length,"
+             "p:t(':scope > p'),links:[...b.querySelectorAll('a')].map(a=>[a.textContent,a.getAttribute('href'),a.rel,a.target]),"
+             "bad:t('img, script, td b').length,cost:t('p')[0]};")
+    r = _run(_chat_doc(), tmp_path, probe, FETCH)
+    assert r["h"] == ["Rates"] and r["em"] == ["it", "both"] and r["del"] == ["old"] and r["code"] == ["x < 1"]
+    assert r["strong"] == ["bold", "both", "one", "1%"]
+    assert "Costs $5 * 3 * 2, snake_case_name, *literal*." in r["cost"]
+    assert r["ol"] == 1 and r["top"] == ["first", "second", "third"] and r["nested"] == ["nested one", "nested two"]
+    assert r["th"] == ["Name", "Move"] and r["td"] == ["A | B", "1%", "<b>C</b>", "2%"] and r["align"] == ["", "right"] * 2
+    assert r["quote"] == ["quotedmore"] and r["hr"] == 1 and r["pre"] == ['if a < b:\n    print("**raw**")']
+    rel = ["noopener noreferrer", "_blank"]
+    assert r["links"] == [["site", "https://example.com/a_(b)", *rel], ["pic", "https://example.com/p.png", *rel],
+                          ["https://example.com/x", "https://example.com/x", *rel]]
+    assert r["bad"] == 0
+
+
+@requires_chrome
+def test_unfinished_markdown_renders_at_every_length(tmp_path) -> None:
+    # an answer is redrawn as it streams, so every prefix must parse, and quickly
+    text = MARKDOWN.replace(chr(92) * 2, chr(92))
+    probe = (f"const T={json.dumps(text)};let bad=null;"
+             "for(let i=1;i<=T.length;i+=3){window.__events=[{type:'text',text:T.slice(0,i)},{type:'done',mode:'session'}];"
+             "if(i%60===1){document.getElementById('chat-new').click();await CHAT.send('q');"
+             "const e=document.querySelector('#chat-log .err');if(e){bad=[i,e.textContent];break;}}}"
+             "const hard='**'.repeat(2000)+'['.repeat(2000)+'*a'.repeat(2000);window.__events=[{type:'text',text:hard},{type:'done',mode:'session'}];"
+             "const t0=Date.now();await CHAT.send('q');return {bad,shown:document.querySelector('#chat-log').textContent.length>4000};")
+    r = _run(_chat_doc(), tmp_path, probe, FETCH, budget=20000)
+    assert r == {"bad": None, "shown": True}
+
+
+DRAG = ("const $=i=>document.getElementById(i),P=$('chat-panel'),box=()=>{const r=P.getBoundingClientRect();return {x:r.left,y:r.top,w:r.width,h:r.height};};"
+        "const ev=(t,x,y)=>P.querySelector('.chat-head .t').dispatchEvent(new PointerEvent(t,{bubbles:true,cancelable:true,clientX:x,clientY:y,button:0,pointerId:1}));"
+        "const drag=(dx,dy)=>{const r=P.querySelector('.chat-head .t').getBoundingClientRect(),x=r.left+5,y=r.top+5;"
+        "ev('pointerdown',x,y);ev('pointermove',x+dx/2,y+dy/2);ev('pointermove',x+dx,y+dy);ev('pointerup',x+dx,y+dy);};")
+
+
+@requires_chrome
+def test_the_panel_drags_anywhere_in_the_window_and_docks_again(tmp_path) -> None:
+    probe = (DRAG + "CHAT.open();$('chat-input').value='half typed';const docked=box();drag(2,1);const still=P.classList.contains('float');"
+             "drag(-200,-500);const a=box(),inside=P.contains($('chat-bar'));drag(60,40);const b=box();"
+             "drag(9000,9000);const c=box();$('chat-move').focus();$('chat-move').dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowLeft',bubbles:true}));const n=box();"
+             "$('chat-close').click();const shut={bar:$('chat-bar').parentElement===document.body,seen:$('chat-bar').getClientRects().length>0};"
+             "CHAT.open();const back=box(),kept=JSON.parse(localStorage.getItem('fa-chat-float'));const label=$('chat-move').textContent;"
+             "$('chat-move').click();const d=box();return {docked,still,a,inside,b,c,n,shut,back,kept,label,d,out:!P.contains($('chat-bar')),"
+             "typed:$('chat-input').value,W:innerWidth,H:innerHeight};")
+    r = _run(_chat_doc(), tmp_path, probe, FETCH)
+    assert not r["still"], "a click on the header moved the panel"
+    assert r["inside"] and r["a"]["w"] < r["docked"]["w"]
+    assert (r["b"]["x"] - r["a"]["x"], r["b"]["y"] - r["a"]["y"]) == (60, 40)
+    assert (r["b"]["w"], r["b"]["h"]) == (r["a"]["w"], r["a"]["h"]), "the panel changed size as it moved"
+    assert r["c"]["x"] + r["c"]["w"] == r["W"] - 8 and r["c"]["y"] + r["c"]["h"] == r["H"] - 8, "it left the window"
+    assert r["n"]["x"] == r["c"]["x"] - 24
+    assert r["shut"] == {"bar": True, "seen": True}, "closing the panel hid the question bar"
+    assert r["back"] == r["n"] and r["kept"]["on"] is True and r["label"] == "Dock"
+    assert r["out"] and r["d"]["w"] == r["docked"]["w"] and r["typed"] == "half typed"
+
+
+# The chat route with saved chats: GET lists or reads them, DELETE with an id removes one, POST is FETCH's.
+SAVED = FETCH + (
+    "window.__chats=[{id:'chat-old1',title:'Old <b>question</b>',questions:2,build:'2026-12-10T09:00:00-05:00',updated:'2026-12-10T15:00:00Z',expired:false}];"
+    "window.__full={id:'chat-old1',build:'2026-12-10T09:00:00-05:00',expired:false,msgs:[{q:'Old question',about:'Rates'},{a:'Old **answer**',note:null,error:null}]};"
+    "const __post=window.fetch;window.fetch=async(u,o={})=>{const m=o.method||'GET',id=(/&id=(.+)$/.exec(u)||[])[1];if(m==='POST'||(m==='DELETE'&&!id))return __post(u,o);"
+    "__req.push({url:String(u),method:m});if(m==='DELETE'){__chats=__chats.filter(c=>c.id!==id);return new Response('{\"ok\":true}');}"
+    "return new Response(JSON.stringify(id?__full:{chats:__chats}));};"
+    "window.tick=()=>new Promise(r=>setTimeout(r,30));")
+
+
+@requires_chrome
+def test_past_chats_open_continue_and_delete(tmp_path) -> None:
+    probe = ("const $=i=>document.getElementById(i),B=$('chat-past-btn'),L=$('chat-past'),log=$('chat-log');"
+             "$('chat-input').focus();const opened=!$('chat-panel').hidden;"
+             "B.click();await tick();const list=L.textContent,label=B.textContent,swapped=log.hidden&&!L.hidden,tags=L.querySelectorAll('.go b b').length;"
+             "L.querySelector('.go').click();await tick();const text=log.textContent,strong=log.querySelectorAll('strong').length,shut=L.hidden;"
+             "await CHAT.send('More?');const body=JSON.parse(__req.filter(r=>r.method==='POST').pop().body);"
+             # a card on the page now showing starts a new chat rather than joining the old build's
+             "CHAT.open('pos-card');const fresh=!log.textContent.includes('Old question');"
+             "B.click();await tick();const del=L.querySelector('.del');del.click();const armed=del.textContent,early=__req.some(r=>r.method==='DELETE');"
+             "del.click();await tick();const gone=__req.find(r=>r.method==='DELETE');const empty=L.textContent;B.click();"
+             "return {opened,list,label,swapped,tags,text,strong,shut,id:body.chat,fresh,armed,early,gone:gone&&gone.url,empty,back:!log.hidden};")
+    r = _run(_chat_doc(), tmp_path, probe, SAVED)
+    assert r["opened"], "focusing the question box did not open the panel, so Past chats is out of reach"
+    assert "Old <b>question</b>" in r["list"] and "2 questions" in r["list"] and "page built Dec 10" in r["list"] and r["tags"] == 0
+    assert r["label"] == "Back" and r["swapped"] and r["shut"]
+    assert "From the page built Dec 10" in r["text"] and "Old answer" in r["text"] and "About: Rates" in r["text"] and r["strong"] == 1
+    assert r["id"] == "chat-old1" and r["fresh"]
+    assert r["armed"] == "Delete?" and not r["early"], "one click deleted a chat"
+    assert r["gone"] == CHAT + "&id=chat-old1" and r["empty"] == "No past chats on this page yet." and r["back"]
+
+
+@requires_chrome
+def test_a_past_chat_whose_session_is_gone_is_read_only(tmp_path) -> None:
+    probe = ("const $=i=>document.getElementById(i),i=$('chat-input');$('chat-input').focus();$('chat-past-btn').click();await tick();"
+             "document.querySelector('#chat-past .go').click();await tick();const before=i.disabled;"
+             "window.__events=[{type:'error',message:'Gone.',expired:true}];await CHAT.send('More?');"
+             "const ro={disabled:i.disabled,ph:i.placeholder,err:$('chat-log').textContent.includes('Gone.')};"
+             "$('chat-new').click();return {before,ro,after:i.disabled};")
+    r = _run(_chat_doc(), tmp_path, probe, SAVED)
+    assert not r["before"] and not r["after"]
+    assert r["ro"] == {"disabled": True, "ph": "This chat is read-only. Start a new chat to ask.", "err": True}
+
+
+@requires_chrome
+def test_a_rebuilt_page_starts_a_new_chat(tmp_path) -> None:
+    old = json.dumps({"seen": "2026-12-01T00:00:00Z", "chat": {"id": "x", "build": "2026-12-01T00:00:00Z", "msgs": [{"q": "stale"}]}})
+    half = json.dumps({"seen": BUILT, "chat": {"id": "y", "build": BUILT, "msgs": [{"q": "cut off"}, {"a": "", "open": True}]}})
+    probe = ("const l=document.getElementById('chat-log');return {text:l.textContent,"
+             "dots:[...l.querySelectorAll('.chat-work')].filter(n=>!n.hidden).length};")
+    key = json.dumps("fa-chat:" + CHAT)
+    r = _run(_chat_doc(), tmp_path, probe, FETCH + f"sessionStorage.setItem({key},{json.dumps(old)});")
+    assert r["text"] == ""
+    r = _run(_chat_doc(), tmp_path, probe, FETCH + f"sessionStorage.setItem({key},{json.dumps(half)});")
+    assert "cut off" in r["text"] and "closed or reloaded before this answer finished" in r["text"] and r["dots"] == 0

@@ -1,5 +1,20 @@
 # Changelog
 
+## 1.28.0
+
+- page chat shows it is working: animated dots appear as soon as you send and stay until the answer
+  ends, beside "Looking something up…" while Claude reads or searches.
+- the chat panel can be moved. Drag its title bar anywhere in the window, or press Detach; the
+  question box moves with it, the corner resizes it, and Dock puts it back. Pages remember where it
+  was. On a phone width it stays docked.
+- Past chats: every chat is now kept, across all builds of a page, and can be read, continued or
+  deleted from the panel. A chat about an earlier build says so and continues with that build's
+  figures. When Claude no longer has its session, it becomes read-only. A rebuilt page starts a new
+  chat. The newest 50 chats of each page are kept in `live/chats/` in the data directory (mode 0600).
+- answers render as full Markdown: headings, nested and numbered lists, tables, code, quotes, italics
+  and links. Nothing in an answer becomes HTML, images are not loaded, and only http(s) links work.
+- fix: two tabs on one page no longer continue each other's conversation.
+
 ## 1.27.1
 
 - page chat works in a Claude Code session that runs on an AWS account (Amazon Bedrock, Mantle or

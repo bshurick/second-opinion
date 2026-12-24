@@ -5,14 +5,17 @@ import json
 import logging
 import os
 import queue
+import re
 import signal
 import subprocess
 import sys
 import tempfile
 import threading
 import time
+import uuid
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
 from pathlib import Path
 
 from second_opinion.config import data_dir
@@ -122,12 +125,16 @@ def subject(card: str | None, titles: Mapping[str, str]) -> tuple[str, str] | No
     return (title, "card") if title else None
 
 
-def wrap_question(page: str, built_at: str, question: str, card_title: str | None, kind: str = "card") -> str:
-    """Frame a typed question with the page it came from."""
+def wrap_question(page: str, built_at: str, question: str, card_title: str | None, kind: str = "card",
+                  rebuilt_at: str | None = None) -> str:
+    """Frame a typed question with the page it came from. ``rebuilt_at`` is the build now on screen, when the
+    chat is about an earlier one."""
     about = f"About the {card_title} {kind}. " if card_title else ""
+    newer = (f"This chat is about that build; the page was rebuilt {rebuilt_at}, so its figures may have changed. "
+             if rebuilt_at else "")
     return (
         f"Question from the {page} page built {built_at} (live chat panel; "
-        f"answer briefly in plain language; read-only, take no actions): {about}{question}"
+        f"answer briefly in plain language; read-only, take no actions): {newer}{about}{question}"
     )
 
 
@@ -196,44 +203,73 @@ def parse_line(line: str) -> list[dict]:
         return []
     if kind == "result":
         error = bool(msg.get("is_error"))
-        return [{"type": "result", "error": error, "message": str(msg.get("result") or "") if error else ""}]
+        errors = msg.get("errors")
+        text = msg.get("result") or ("; ".join(map(str, errors)) if isinstance(errors, list) else "")
+        return [{"type": "result", "error": error, "message": str(text) if error else ""}]
     return []
 
 
+CHAT_ID = re.compile(r"^[A-Za-z0-9-]{8,64}$")
+MAX_CHATS = 50  # kept per page; the least recently used go first
+TITLE_MAX = 120
+
+
+def _now() -> str:
+    return datetime.now(timezone.utc).isoformat(timespec="milliseconds")
+
+
 class ChatStore:
-    """Each page's chat session id, mode and the build it was about, kept in a 0600 JSON file."""
+    """Each page's chats, in one 0600 JSON file a page under ``folder``.
 
-    def __init__(self, path: Path) -> None:
-        self.path = Path(path)
+    A chat is ``{id, build, started, updated, session, mode, cwd, expired, msgs}``: ``build`` is the page build it is
+    about, ``session`` the Claude session that continues it (run from ``cwd``), and ``msgs`` what the panel shows,
+    ``{q, about}`` questions and ``{a, note, error}`` answers in turn."""
+
+    def __init__(self, folder: Path) -> None:
+        self.folder = Path(folder)
+
+    def _read(self, page: str) -> list[dict]:
         try:
-            data = json.loads(self.path.read_text())
+            data = json.loads((self.folder / f"{page}.json").read_text(encoding="utf-8"))
         except (OSError, ValueError):
-            data = {}
-        self._data: dict[str, dict] = data if isinstance(data, dict) else {}
+            return []
+        return [c for c in data if isinstance(c, dict) and isinstance(c.get("id"), str)
+                and isinstance(c.get("msgs"), list)] if isinstance(data, list) else []
 
-    def get(self, page: str) -> dict | None:
-        entry = self._data.get(page)
-        return dict(entry) if isinstance(entry, dict) else None
+    def get(self, page: str, id: str) -> dict | None:
+        return next((c for c in self._read(page) if c["id"] == id), None)
 
-    def set(self, page: str, id: str, mode: str, build: str | None = None) -> None:
-        entry = {"id": id, "mode": mode}
-        if build is not None:
-            entry["build"] = build
-        self._data[page] = entry
-        self._save()
+    def list(self, page: str) -> list[dict]:
+        """What the panel lists, most recently used first."""
+        out = []
+        for c in self._read(page):
+            asked = [str(m.get("q") or "") for m in c["msgs"] if isinstance(m, dict) and "q" in m]
+            out.append({"id": c["id"], "title": " ".join((asked or [""])[0].split())[:TITLE_MAX],
+                        "questions": len(asked), "build": c.get("build"), "updated": c.get("updated"),
+                        "expired": bool(c.get("expired"))})
+        return out
 
-    def clear(self, page: str) -> None:
-        if self._data.pop(page, None) is not None:
-            self._save()
+    def put(self, page: str, chat: dict) -> None:
+        """Save a chat as the page's most recently used one."""
+        chat["updated"] = _now()
+        self._write(page, [chat, *(c for c in self._read(page) if c["id"] != chat["id"])][:MAX_CHATS])
 
-    def _save(self) -> None:
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        fd, tmp = tempfile.mkstemp(dir=self.path.parent, prefix=".chat-", suffix=".tmp")
+    def delete(self, page: str, id: str) -> bool:
+        chats = self._read(page)
+        kept = [c for c in chats if c["id"] != id]
+        if len(kept) == len(chats):
+            return False
+        self._write(page, kept)
+        return True
+
+    def _write(self, page: str, chats: list[dict]) -> None:
+        self.folder.mkdir(parents=True, exist_ok=True, mode=0o700)
+        fd, tmp = tempfile.mkstemp(dir=self.folder, prefix=".chat-", suffix=".tmp")
         try:
-            with os.fdopen(fd, "w") as fh:
-                fh.write(json.dumps(self._data, indent=1) + "\n")
+            with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                fh.write(json.dumps(chats, indent=1) + "\n")
             os.chmod(tmp, 0o600)
-            os.replace(tmp, self.path)
+            os.replace(tmp, self.folder / f"{page}.json")
         except BaseException:
             try:
                 os.unlink(tmp)
@@ -261,6 +297,10 @@ def login_method(run: Callable = subprocess.run, claude: str = "claude",
 PAGE_NOTE = "Answering from the page's data; the session that built it could not be resumed."
 TOOL_STATUS = "Looking something up…"
 STOPPED = "Stopped."
+CLOSED = "The page was closed or reloaded before this answer finished."
+EXPIRED = ("Claude no longer has the session behind this chat, so it can only be read. "
+           "Start a new chat to ask about the page.")
+_NO_SESSION = "no conversation found"  # what `claude --resume` says of a session it no longer has
 
 
 class Busy(Exception):
@@ -286,9 +326,11 @@ class _Gone(Exception):
 
 
 class _Run:
-    """One running question: its process, and whether it was cancelled."""
+    """One running question: its chat and process, and whether it was cancelled or its chat deleted."""
 
-    def __init__(self) -> None:
+    def __init__(self, chat_id: str) -> None:
+        self.chat_id = chat_id
+        self.deleted = False
         self.proc: subprocess.Popen | None = None
         self.cancelled = False
 
@@ -341,26 +383,51 @@ class ChatRunner:
 
     # --- public ---
 
-    def ask(self, page: ChatPage, question: str, card: str | None, new: bool,
+    def ask(self, page: ChatPage, question: str, card: str | None, chat_id: str | None,
             emit: Callable[[dict], None]) -> None:
-        """Answer one question, emitting text/status events and then one done or error event."""
+        """Answer one question, emitting text/status events and then one done or error event.
+
+        ``chat_id`` is the page's name for the conversation: a saved chat is continued, any other id starts one.
+        A chat is saved once Claude's session starts, and again with the answer when the question ends."""
+        chat_id = chat_id or uuid.uuid4().hex
         with self._mu:
             if page.name in self._runs:
                 raise Busy(page.name)
-            run = self._runs[page.name] = _Run()
+            run = self._runs[page.name] = _Run(chat_id)
+            rec = self.store.get(page.name, chat_id)
+        if rec is None:
+            rec = {"id": chat_id, "build": page.built_at, "started": _now(), "session": None, "mode": None,
+                   "cwd": None, "expired": False, "msgs": []}
+        about = subject(card, page.card_titles)
+        noted = any(m.get("note") for m in rec["msgs"])
+        answer = {"a": "", "note": None, "error": CLOSED}  # the error stands until the question ends
+        rec["msgs"] += [{"q": question, "about": about[0] if about else None}, answer]
 
         def send(event: dict) -> None:
+            kind = event["type"]
+            if kind == "text":
+                answer["a"] += event["text"]
+            elif kind == "status" and event["text"] == PAGE_NOTE:
+                answer["note"] = PAGE_NOTE
+            elif kind == "done":
+                answer["error"] = None
+                if event["mode"] == "page" and not noted:
+                    answer["note"] = PAGE_NOTE
+            elif kind == "error":
+                answer["error"] = event["message"]
             try:
                 emit(event)
             except ConnectionError:  # BrokenPipeError, ConnectionResetError
                 raise _Gone from None
 
         try:
-            self._ask(run, page, question, card, new, send)
+            self._ask(run, page, rec, question, about, send)
         except _Gone:
             pass
         finally:
             _kill(run.proc)
+            if rec["session"] or rec["expired"] or answer["a"]:
+                self._save(run, page.name, rec)
             with self._mu:
                 if self._runs.get(page.name) is run:
                     del self._runs[page.name]
@@ -377,29 +444,37 @@ class ChatRunner:
             _killpg(proc)
         return True
 
-    def stored_build(self, page_name: str) -> tuple[bool, str | None]:
-        """(whether a chat session is kept for the page, the build time it was about)."""
+    def chats(self, page_name: str) -> list[dict]:
         with self._mu:
-            entry = self.store.get(page_name)
-        return entry is not None, (entry or {}).get("build")
+            return self.store.list(page_name)
 
-    def forget(self, page_name: str) -> None:
-        """Stop any running question and drop the page's chat session (the page was re-registered)."""
-        self.cancel(page_name)
-        self._clear(page_name)
+    def chat(self, page_name: str, chat_id: str) -> dict | None:
+        """One saved chat, as the panel needs it."""
+        with self._mu:
+            rec = self.store.get(page_name, chat_id)
+        return rec and {k: rec.get(k) for k in ("id", "build", "updated", "expired", "msgs")}
+
+    def delete(self, page_name: str, chat_id: str) -> bool:
+        """Delete a saved chat for good, stopping its question if one is running."""
+        with self._mu:
+            run = self._runs.get(page_name)
+            running = run is not None and run.chat_id == chat_id
+            if running:
+                run.deleted = True
+            found = self.store.delete(page_name, chat_id)
+        if running:
+            self.cancel(page_name)
+        return found or running
 
     # --- internals ---
 
-    def _ask(self, run: _Run, page: ChatPage, question: str, card: str | None, new: bool,
+    def _ask(self, run: _Run, page: ChatPage, rec: dict, question: str, about: tuple[str, str] | None,
              send: Callable[[dict], None]) -> None:
-        if new:
-            self._clear(page.name)
-        with self._mu:
-            stored = self.store.get(page.name)
-        if stored and stored.get("build") != page.built_at:
-            stored = None  # about another build of the page (a re-register raced this question)
-        if not stored or not stored.get("id"):
-            stored = None
+        older = rec["build"] != page.built_at  # about an earlier build: only its own session can answer
+        if older and (rec["expired"] or not rec["session"]):
+            send({"type": "error", "message": EXPIRED, "expired": True})
+            return
+        if older or not rec["session"]:
             method = self._login(page.claude_path, child_env(self._env, page.aws_env))
             if page.aws_env and method != "third_party":
                 send({"type": "error", "message": (
@@ -413,46 +488,50 @@ class ChatRunner:
                 return
 
         deadline = time.monotonic() + self.total_s
-        about = subject(card, page.card_titles)
-        prompt = wrap_question(page.name, page.built_at, question, *(about or (None,)))
+        prompt = wrap_question(page.name, rec["build"], question, *(about or (None,)),
+                               rebuilt_at=page.built_at if older else None)
         system = page_prompt(page.name, page.built_at, page.input_paths, python=self.python, root=self.root)
         hint = script_hint(self.python, self.root)
-
-        if stored:
-            mode = "page" if stored.get("mode") == "page" else "session"
-            resume, fork = stored["id"], False
+        if rec["session"]:
+            mode = "page" if rec["mode"] == "page" else "session"
+            resume, fork, cwd = rec["session"], False, rec["cwd"]
         elif page.session_id:
-            mode, resume, fork = "session", page.session_id, True
+            mode, resume, fork, cwd = "session", page.session_id, True, page.session_cwd
         else:
-            mode, resume, fork = "page", None, False
+            mode, resume, fork, cwd = "page", None, False, None
 
-        outcome, message = self._attempt(run, page, prompt, deadline, send, mode=mode,
-                                         resume=resume, fork=fork, system=system if mode == "page" else hint)
+        outcome, message = self._attempt(run, page, rec, prompt, deadline, send, mode=mode, resume=resume,
+                                         fork=fork, cwd=cwd, system=system if mode == "page" else hint)
+        if outcome == "early" and older:
+            if _NO_SESSION in message.lower():
+                rec["expired"] = True
+                send({"type": "error", "message": EXPIRED, "expired": True})
+            else:
+                send({"type": "error", "message": message})
+            return
         if outcome == "early" and resume is not None:
             # The resume failed before the session started: drop it and answer from the page instead.
-            self._clear(page.name, run)
+            rec["session"] = None
             if mode == "session":
                 send({"type": "status", "text": PAGE_NOTE})
             mode = "page"
-            outcome, message = self._attempt(run, page, prompt, deadline, send, mode=mode,
-                                             resume=None, fork=False, system=system)
+            outcome, message = self._attempt(run, page, rec, prompt, deadline, send, mode=mode,
+                                             resume=None, fork=False, cwd=None, system=system)
         if outcome == "done":
             send({"type": "done", "mode": mode})
         else:
             send({"type": "error", "message": message})
 
-    def _attempt(self, run: _Run, page: ChatPage, prompt: str, deadline: float,
+    def _attempt(self, run: _Run, page: ChatPage, rec: dict, prompt: str, deadline: float,
                  send: Callable[[dict], None], *, mode: str, resume: str | None, fork: bool,
-                 system: str) -> tuple[str, str]:
+                 cwd: str | None, system: str) -> tuple[str, str]:
         """Run claude once. Returns ("done"|"early"|"error", message). "early" means the run failed before
         its session started: an error or exit before any session event, or no event within first_text_s."""
         if run.cancelled:
             return "error", STOPPED
         argv = build_argv(page.claude_path, resume=resume, fork=fork, system_prompt=system,
                           python=self.python, root=self.root)
-        if mode == "session":
-            cwd = page.session_cwd
-        else:
+        if mode == "page":
             cwd = str(data_dir())
             try:
                 os.makedirs(cwd, exist_ok=True)
@@ -506,7 +585,9 @@ class ChatRunner:
                 kind = event["type"]
                 if kind == "session" and event["id"]:
                     got_session = True
-                    self._remember(run, page.name, event["id"], mode, page.built_at)
+                    if rec["session"] != event["id"]:
+                        rec.update(session=event["id"], mode=mode, cwd=cwd)
+                        self._save(run, page.name, rec)
                 elif kind == "text" and event["text"]:
                     got_text = True
                     send({"type": "text", "text": event["text"]})
@@ -546,23 +627,14 @@ class ChatRunner:
         return ("error" if started else "early"), (
             f"Claude stopped before finishing its answer (exit {proc.returncode}){detail}")
 
-    def _remember(self, run: _Run, page_name: str, session: str, mode: str, build: str) -> None:
+    def _save(self, run: _Run, page_name: str, rec: dict) -> None:
         with self._mu:
-            if run.cancelled:
+            if run.deleted:
                 return
             try:
-                self.store.set(page_name, session, mode, build)
+                self.store.put(page_name, rec)
             except OSError:
-                log.warning("could not save the chat session for %s", page_name, exc_info=True)
-
-    def _clear(self, page_name: str, run: _Run | None = None) -> None:
-        with self._mu:
-            if run is not None and run.cancelled:
-                return
-            try:
-                self.store.clear(page_name)
-            except OSError:
-                log.warning("could not clear the chat session for %s", page_name, exc_info=True)
+                log.warning("could not save the chat for %s", page_name, exc_info=True)
 
 
 def _pump(stream, put: Callable, end: bool = False) -> None:

@@ -93,7 +93,7 @@ Installing from a git checkout, scripted installs, and where settings live are c
 
 Skills that produce a report open an interactive page in your browser, with sortable tables, charts, and light and dark themes. By default the page is served by a small app on your Mac (127.0.0.1 only), which adds two things:
 
-- **Chat on the page.** A bar at the bottom lets you ask Claude about the page you are looking at, using your own Claude Code login (claude.ai, or the AWS account your session runs on).
+- **Chat on the page.** A bar at the bottom lets you ask Claude about the page you are looking at, using your own Claude Code login (claude.ai, or the AWS account your session runs on). Drag the panel by its title bar to read what is under it, and open Past chats to read or continue earlier ones.
 - **Live prices.** On price-led pages (the portfolio brief, market flows, valuation, picks, trading, options and the rebalancing plan) prices update every 15 seconds during the US session (9:30 to 4:00 Eastern), with real-time E*Trade quotes when connected and delayed Yahoo quotes otherwise. Figures worked out when the page was built, such as the written analysis, model values and planned trades, stay as built and their cards say so.
 
 Card edges show what each card is: green for live figures, grey for fixed ones, blue for Claude's written analysis, and amber for headlines. Outside the session, prices stay at the last close, and the app stops after 30 minutes with no open tab.
@@ -176,7 +176,7 @@ Keys sit in a `.env` you own and records are JSON files on your disk. These thin
 - **Data requests** to SnapTrade or E*Trade for your accounts, and to Yahoo Finance, SEC EDGAR, and FRED for market data.
 - **Web searches** during deep research, run through Claude Code's own tools. Holding values, income, account names, and your name stay out of them.
 - **The conversation with the model**, including the script results Claude reads. That is Anthropic's model by default, or an [open model through Ollama](docs/ollama.md), which can keep it local.
-- **Report pages.** By default they are served from your own Mac and stay there; live pages poll quotes from E*Trade or Yahoo for the symbols on the page. A question asked in a page's chat bar goes to the model through your own Claude Code, like any other message. With `pages.mode` set to `static`, and for deep results whose link is saved, pages are published as private Artifacts on your claude.ai account. Ask for the answer in chat if you do not want a page at all.
+- **Report pages.** By default they are served from your own Mac and stay there; live pages poll quotes from E*Trade or Yahoo for the symbols on the page. A question asked in a page's chat bar goes to the model through your own Claude Code, like any other message. Chats are saved on your Mac in the plugin's data directory (the newest 50 a page); delete any of them under Past chats. With `pages.mode` set to `static`, and for deep results whose link is saved, pages are published as private Artifacts on your claude.ai account. Ask for the answer in chat if you do not want a page at all.
 
 ## Safety and disclaimer
 

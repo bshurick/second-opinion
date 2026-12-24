@@ -856,9 +856,42 @@ body:has(#chat-bar){padding-bottom:84px}
 .chat-head button{font:inherit;font-size:12px;color:var(--ink2);background:transparent;border:1px solid transparent;border-radius:999px;padding:2px 8px;cursor:pointer}
 .chat-head button:hover{border-color:var(--grid);color:var(--ink)}
 .chat-ctx button{padding:0 5px}
-.chat-log{overflow-y:auto;padding:10px 14px;display:flex;flex-direction:column;gap:10px;font-size:13.5px;overscroll-behavior:contain}
+.chat-head button:disabled{opacity:.45;cursor:not-allowed}
+.chat-head{cursor:grab;user-select:none;-webkit-user-select:none;touch-action:none}.chat-panel.moving .chat-head{cursor:grabbing}
+.chat-head .t,.chat-head button{white-space:nowrap}
+.chat-panel.float{box-sizing:border-box;transform:none;bottom:auto;animation:none;max-height:none;resize:both;overflow:hidden;min-width:340px;min-height:240px}
+.chat-panel.float .chat-head{flex-wrap:wrap}.chat-panel.float .chat-ctx{order:1;max-width:100%}
+.chat-panel.float .chat-bar{position:static;transform:none;width:auto;margin:0 16px 14px 10px;box-shadow:none;transition:none}
+.chat-log,.chat-past{flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain}
+.chat-log{padding:10px 14px;display:flex;flex-direction:column;gap:10px;font-size:13.5px}
+.chat-log>*{flex:none}
 .chat-log:empty::before{content:"Ask about any figure, card or term on this page. Answers are read-only: Claude looks things up but takes no actions.";color:var(--muted);font-size:12.5px}
-.chat-msg p{margin:0 0 6px}.chat-msg p:last-child{margin-bottom:0}.chat-msg ul{margin:0 0 6px;padding-left:20px}
+.chat-msg.a{overflow-wrap:anywhere;line-height:1.45}
+.chat-msg :is(p,ul,ol,pre,blockquote,.tbl){margin:0 0 8px}.chat-msg .md>:last-child{margin-bottom:0}
+.chat-msg :is(ul,ol){padding-left:22px}.chat-msg li{margin:2px 0}.chat-msg li :is(ul,ol){margin:2px 0}
+.chat-msg :is(h4,h5){margin:12px 0 4px;font-size:14px;font-weight:650;line-height:1.3;color:var(--ink)}.chat-msg h5{font-size:13px}
+.chat-msg .md>:first-child{margin-top:0}
+.chat-msg code{font:12px ui-monospace,SFMono-Regular,Menlo,monospace;background:var(--grid);border-radius:4px;padding:1px 4px}
+.chat-msg pre{background:var(--grid);border-radius:6px;padding:8px 10px;overflow-x:auto}
+.chat-msg pre code{background:none;padding:0;white-space:pre;overflow-wrap:normal}
+.chat-msg blockquote{border-left:3px solid var(--ring);padding-left:10px;color:var(--ink2)}
+.chat-msg hr{border:0;border-top:1px solid var(--grid);margin:10px 0}
+.chat-msg a{color:var(--s1);text-decoration:underline}
+.chat-msg .tbl{overflow-x:auto}.chat-msg table{border-collapse:collapse;font-size:12.5px;width:auto}
+.chat-msg :is(th,td){border:1px solid var(--grid);padding:4px 8px;text-align:left;vertical-align:top;white-space:normal;overflow-wrap:normal}
+.chat-msg th{font-size:inherit;font-weight:600;color:var(--ink);letter-spacing:0;text-transform:none;cursor:default;user-select:text}
+.chat-work{display:flex;align-items:center;gap:8px;min-height:20px;margin-top:4px}
+.chat-dots{display:inline-flex;gap:4px}
+.chat-dots i{width:6px;height:6px;border-radius:50%;background:var(--s1);animation:fa-chat-dot 1.2s infinite ease-in-out}
+.chat-dots i:nth-child(2){animation-delay:.2s}.chat-dots i:nth-child(3){animation-delay:.4s}
+@keyframes fa-chat-dot{0%,70%,100%{opacity:.25;transform:none}35%{opacity:1;transform:translateY(-3px)}}
+.chat-build{font-size:12px;color:var(--warn);margin:0}
+.chat-past{padding:6px 8px;font-size:13px}.chat-past>p{color:var(--muted);margin:8px 6px;font-size:12.5px}
+.chat-row{display:flex;align-items:center;gap:4px;border-bottom:1px solid var(--grid)}.chat-row:last-child{border-bottom:0}
+.chat-row button{font:inherit;color:var(--ink);background:transparent;border:0;border-radius:6px;padding:7px 6px;cursor:pointer}
+.chat-row button:hover,.chat-row button:focus-visible{background:var(--grid)}
+.chat-row .go{flex:1;min-width:0;text-align:left}.chat-row .go b{display:block;font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.chat-row .go small{color:var(--muted);font-size:11.5px}.chat-row .del{color:var(--muted);font-size:12px}
 .chat-msg.q{align-self:flex-end;max-width:85%;background:color-mix(in oklab,var(--s1) 12%,var(--surface));border:1px solid color-mix(in oklab,var(--s1) 30%,var(--ring));
  border-radius:10px 10px 2px 10px;padding:6px 10px;white-space:pre-wrap}
 .chat-msg.q .about{display:block;font-size:11px;color:var(--muted);white-space:normal}
@@ -868,17 +901,21 @@ body:has(#chat-bar){padding-bottom:84px}
 .chat-foot{display:flex;justify-content:flex-end;padding:0 10px 8px}
 .chat-foot button{font:inherit;font-size:12px;border:1px solid var(--down);color:var(--down);background:var(--surface);border-radius:999px;padding:3px 12px;cursor:pointer}
 @media (max-width:600px){.chat-bar,.chat-bar:hover,.chat-bar:focus-within,.chat-bar.open{left:8px;right:8px;width:auto;transform:none;bottom:8px}
- .chat-panel{left:0;right:0;width:auto;transform:none;bottom:56px;border-radius:8px 8px 0 0;max-height:70vh;animation:none}}
-@media (prefers-reduced-motion: reduce){.chat-panel{animation:none}.chat-bar{transition:none}}
+ .chat-panel{left:0;right:0;width:auto;transform:none;bottom:56px;border-radius:8px 8px 0 0;max-height:70vh;animation:none}
+ .chat-head{cursor:default;touch-action:auto}#chat-move{display:none}}
+@media (prefers-reduced-motion: reduce){.chat-panel{animation:none}.chat-dots i{animation:none;opacity:.7}.chat-bar{transition:none}}
 """
 
 CHAT_HTML = (
     '<div class="chat-panel" id="chat-panel" role="dialog" aria-label="Ask Claude" hidden>'
     '<div class="chat-head"><span class="t">Ask Claude</span>'
     '<span class="chat-ctx" hidden><span id="chat-about"></span><button type="button" id="chat-unabout" aria-label="Clear the card">×</button></span>'
-    '<span class="sp"></span><button type="button" id="chat-new">New chat</button>'
+    '<span class="sp"></span><button type="button" id="chat-past-btn" aria-expanded="false" aria-controls="chat-past">Past chats</button>'
+    '<button type="button" id="chat-new">New chat</button>'
+    '<button type="button" id="chat-move" title="Drag the title bar to move the chat; arrow keys on this button nudge it">Detach</button>'
     '<button type="button" id="chat-close" aria-label="Close">×</button></div>'
     '<div class="chat-log" id="chat-log" aria-live="polite"></div>'
+    '<div class="chat-past" id="chat-past" hidden></div>'
     '<div class="chat-foot"><button type="button" id="chat-stop" hidden>Stop</button></div></div>'
     '<div class="chat-bar" id="chat-bar"><textarea id="chat-input" rows="1" maxlength="4000" '
     'placeholder="Ask Claude about this page" aria-label="Ask Claude about this page"></textarea>'
@@ -892,36 +929,107 @@ CHAT_JS = r"""
 (() => {
   const C = window.LIVE_CONFIG || {}, url = C.chat_url, $ = id => document.getElementById(id);
   const bar = $('chat-bar'), input = $('chat-input'), panel = $('chat-panel'), log = $('chat-log'), stopBtn = $('chat-stop'),
-    about = $('chat-about'), ctx = about && about.parentElement, sendBtn = $('chat-send');
+    about = $('chat-about'), ctx = about && about.parentElement, sendBtn = $('chat-send'),
+    past = $('chat-past'), pastBtn = $('chat-past-btn'), newBtn = $('chat-new'), moveBtn = $('chat-move'), head = panel && panel.querySelector('.chat-head');
   if (!url || !bar || !panel) return;
-  const ON = 'Ask Claude about this page', OFF = 'Chat is off while the live server is off';
+  const ON = 'Ask Claude about this page', READ = 'This chat is read-only. Start a new chat to ask.', OFF = 'Chat is off while the live server is off';
   const NOTE = "Answering from the page's data; the session that built it could not be resumed.";
   const KEY = 'fa-chat:' + url;
-  // msgs: {q, about} questions and {a, note, error, status} answers; kept per page so a reload keeps the conversation
-  let msgs = [], card = null, busy = false, off = false, reader = null;
-  try { msgs = JSON.parse(sessionStorage.getItem(KEY) || '[]'); if (!Array.isArray(msgs)) msgs = []; } catch (err) { msgs = []; }
-  const save = () => { try { sessionStorage.setItem(KEY, JSON.stringify(msgs)); } catch (err) { /* storage full or off */ } };
+  // The chat on screen: its id, the page build it is about, and msgs, {q, about} questions and {a, note, error, status,
+  // open} answers (open while Claude works). Kept per page and build so a reload keeps it; the server keeps every chat.
+  const newId = () => [...crypto.getRandomValues(new Uint8Array(16))].map(b => b.toString(16).padStart(2, '0')).join('');
+  const blank = () => ({id: newId(), build: C.built_at, expired: false, msgs: []});
+  let chat = blank(), card = null, busy = false, off = false, reader = null;
+  try { const kept = JSON.parse(sessionStorage.getItem(KEY) || 'null');
+    if (kept && kept.seen === C.built_at && kept.chat && Array.isArray(kept.chat.msgs)) chat = kept.chat; } catch (err) { /* start afresh */ }
+  chat.msgs.forEach(m => { if (m.open) { m.open = false; m.status = null; m.error = 'The page was closed or reloaded before this answer finished.'; } });
+  const save = () => { try { sessionStorage.setItem(KEY, JSON.stringify({seen: C.built_at, chat})); } catch (err) { /* storage full or off */ } };
   const el = (tag, cls, text) => { const n = document.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; };
-  // Markdown-lite, all text nodes: **bold**, "- " lists, blank-line paragraphs. Nothing in an answer becomes markup.
-  const inline = (parent, text) => { text.split(/\*\*(.+?)\*\*/s).forEach((part, i) => {
-    if (part) parent.append(i % 2 ? el('strong', null, part) : document.createTextNode(part)); }); };
-  const md = (parent, text) => { text.replace(/\r/g, '').split(/\n[ \t]*\n/).forEach(block => {
-    let p = null, ul = null;
-    block.split('\n').forEach(line => { const li = /^\s*[-*•]\s+(.*)$/.exec(line);
-      if (li) { p = null; if (!ul) { ul = el('ul'); parent.append(ul); } const n = el('li'); inline(n, li[1]); ul.append(n); return; }
-      ul = null; if (!line.trim()) return;
-      if (p) p.append(el('br')); else { p = el('p'); parent.append(p); } inline(p, line); }); }); };
+  // Markdown, built as DOM nodes: nothing in an answer becomes markup, images are not loaded, and only http(s) links are links.
+  const INLINE = new RegExp([
+    /\\([\\`*_{}[\]()#+\-.!|~>$])/,                                                    // 1 an escaped character
+    /(`+)([\s\S]*?[^`])\2(?!`)/,                                                       // 2,3 code
+    /!?\[([^\]\n]+)\]\(\s*((?:[^\s()<>]|\([^\s()]*\))+)(?:\s+"[^"\n]*")?\s*\)/,        // 4,5 a link
+    /\*\*\*(?=\S)([\s\S]*?\S)\*\*\*/, /\*\*(?=\S)([\s\S]*?\S)\*\*/, /(?<!\w)__(?=\S)([\s\S]*?\S)__(?!\w)/,   // 6, 7, 8 bold
+    /~~(?=\S)([\s\S]*?\S)~~/,                                                          // 9 struck out
+    /\*(?=[^\s*])([\s\S]*?[^\s*])\*(?!\*)/, /(?<!\w)_(?=[^\s_])([\s\S]*?[^\s_])_(?!\w)/,   // 10, 11 italic
+    /(https?:\/\/[^\s<>"`]*[^\s<>"`.,;:!?)\]'*_])/].map(r => r.source).join('|'), 'g');   // 12 a bare address
+  const link = (href, fill) => { const a = el('a'); a.href = href; a.target = '_blank'; a.rel = 'noopener noreferrer'; a.title = href; fill(a); return a; };
+  const plain = (parent, text) => text.split('\n').forEach((t, i) => { if (i) parent.append(el('br')); if (t) parent.append(t); });
+  const inline = (parent, text) => { let at = 0; const wrap = (tag, t) => { const n = el(tag); inline(n, t); return n; };
+    for (const m of text.matchAll(INLINE)) { plain(parent, text.slice(at, m.index)); at = m.index + m[0].length;
+      if (m[1]) parent.append(m[1]);
+      else if (m[2]) parent.append(el('code', null, m[3].replace(/\n/g, ' ').trim()));
+      else if (m[4]) { if (/^https?:\/\//i.test(m[5])) parent.append(link(m[5], a => inline(a, m[4]))); else inline(parent, m[4]); }
+      else if (m[6]) { const b = el('strong'); b.append(wrap('em', m[6])); parent.append(b); }
+      else if (m[7] || m[8]) parent.append(wrap('strong', m[7] || m[8]));
+      else if (m[9]) parent.append(wrap('del', m[9]));
+      else if (m[10] || m[11]) parent.append(wrap('em', m[10] || m[11]));
+      else parent.append(link(m[12], a => a.append(m[12]))); }
+    plain(parent, text.slice(at)); };
+  const FENCE = /^\s{0,3}(`{3,}|~{3,})/, HEAD = /^ {0,3}(#{1,6})\s+(.+?)\s*#*\s*$/, RULE = /^ {0,3}([-*_])(?:\s*\1){2,}\s*$/, QUOTE = /^ {0,3}>\s?/,
+    ITEM = /^(\s*)([-*+•]|\d{1,9}[.)])(\s+)(.*)$/, DELIM = /^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$/;
+  const cells = l => l.trim().replace(/^\|/, '').replace(/(?<!\\)\|$/, '').split(/(?<!\\)\|/).map(c => c.trim());
+  const isTable = (ls, i) => ls[i].includes('|') && i + 1 < ls.length && ls[i + 1].includes('-') && DELIM.test(ls[i + 1])
+    && cells(ls[i]).length === cells(ls[i + 1]).length;
+  const starts = (ls, i) => { const l = ls[i], it = ITEM.exec(l);   // a line that ends the paragraph above it
+    return FENCE.test(l) || HEAD.test(l) || RULE.test(l) || QUOTE.test(l) || isTable(ls, i) || !!(it && (!/\d/.test(it[2]) || parseInt(it[2], 10) === 1)); };
+  const indent = l => /^\s*/.exec(l)[0].length;
+  const blocks = (parent, ls, depth) => { let i = 0;
+    while (i < ls.length) { const l = ls[i]; let m;
+      if (!l.trim()) { i++; continue; }
+      if ((m = FENCE.exec(l))) { const code = [], end = new RegExp('^\\s{0,3}' + m[1][0] + '{' + m[1].length + ',}\\s*$');
+        for (i++; i < ls.length && !end.test(ls[i]); i++) code.push(ls[i]);
+        i++; const pre = el('pre'); pre.append(el('code', null, code.join('\n'))); parent.append(pre); continue; }
+      if ((m = HEAD.exec(l))) { const h = el(m[1].length < 3 ? 'h4' : 'h5'); inline(h, m[2]); parent.append(h); i++; continue; }
+      if (RULE.test(l)) { parent.append(el('hr')); i++; continue; }
+      if (depth < 8 && QUOTE.test(l)) { const inner = []; while (i < ls.length && QUOTE.test(ls[i])) inner.push(ls[i++].replace(QUOTE, ''));
+        const q = el('blockquote'); blocks(q, inner, depth + 1); parent.append(q); continue; }
+      if (isTable(ls, i)) { const names = cells(l), align = cells(ls[i + 1]).map(c => /^:-+:$/.test(c) ? 'center' : /-:$/.test(c) ? 'right' : '');
+        const t = el('table'), thead = el('thead'), tbody = el('tbody'), box = el('div', 'tbl');
+        const row = (tag, vals) => { const tr = el('tr'); names.forEach((_, k) => { const c = el(tag); if (align[k]) c.style.textAlign = align[k];
+          inline(c, (vals[k] || '').replace(/\\\|/g, '|')); tr.append(c); }); return tr; };
+        thead.append(row('th', names)); for (i += 2; i < ls.length && ls[i].trim() && ls[i].includes('|'); i++) tbody.append(row('td', cells(ls[i])));
+        t.append(thead, tbody); box.append(t); parent.append(box); continue; }
+      if (depth < 8 && (m = ITEM.exec(l))) { const base = m[1].length, num = /\d/.test(m[2]), list = el(num ? 'ol' : 'ul');
+        if (num && parseInt(m[2], 10) !== 1) list.start = parseInt(m[2], 10);
+        while (i < ls.length && (m = ITEM.exec(ls[i])) && /\d/.test(m[2]) === num && m[1].length <= base + 1 && !RULE.test(ls[i])) {
+          const body = [m[4]], pad = m[1].length + m[2].length + Math.min(m[3].length, 4);
+          for (i++; i < ls.length; i++) { const x = ls[i];
+            if (!x.trim()) { let n = i + 1; while (n < ls.length && !ls[n].trim()) n++;
+              if (n < ls.length && indent(ls[n]) > base + 1) { body.push(''); continue; }
+              if (n < ls.length && ITEM.test(ls[n])) i = n;   // a gap between two items of the same list
+              break; }
+            if (indent(x) <= base + 1 && (ITEM.test(x) || starts(ls, i))) break;
+            body.push(x.slice(Math.min(indent(x), pad))); }
+          const li = el('li'); blocks(li, body, depth + 1); list.append(li); }
+        parent.append(list); continue; }
+      const text = [l.trim()]; for (i++; i < ls.length && ls[i].trim() && !starts(ls, i); i++) text.push(ls[i].trim());
+      const p = parent.tagName === 'LI' && !parent.childNodes.length ? parent : el('p');   // an item's first line needs no paragraph
+      inline(p, text.join('\n')); if (p !== parent) parent.append(p); } };
+  const md = (parent, text) => blocks(parent, text.replace(/\r/g, '').replace(/\t/g, '    ').split('\n'), 0);
+  const when = iso => { const d = new Date(iso); return isNaN(d) ? 'an earlier time'
+    : d.toLocaleString(undefined, {month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit'}); };
+  // An answer's text is redrawn as it streams, but its dots stay in place, so their animation never restarts.
+  const fill = (n, m) => { const [body, work] = n.children, parts = el('div');
+    if (m.note) parts.append(el('p', 'note', m.note));
+    if (m.a) md(parts, m.a);
+    if (m.error) parts.append(el('p', 'err', m.error));
+    body.replaceChildren(...parts.childNodes); work.hidden = !m.open; work.lastChild.textContent = m.status || ''; };
   const view = m => { const n = el('div', 'chat-msg ' + ('q' in m ? 'q' : 'a'));
     if ('q' in m) { if (m.about) n.append(el('span', 'about', 'About: ' + m.about)); n.append(document.createTextNode(m.q)); return n; }
-    if (m.note) n.append(el('p', 'note', m.note));
-    if (m.a) md(n, m.a);
-    if (m.status) n.append(el('p', 'status', m.status));
-    if (m.error) n.append(el('p', 'err', m.error));
-    return n; };
-  const draw = () => { log.replaceChildren(...msgs.map(view)); log.scrollTop = log.scrollHeight; };
-  const redrawLast = () => { const last = log.lastElementChild, n = view(msgs[msgs.length - 1]);
-    if (last) last.replaceWith(n); else log.append(n); log.scrollTop = log.scrollHeight; };
-  const sync = () => { input.disabled = off; sendBtn.disabled = off || busy; input.placeholder = off ? OFF : ON;
+    const work = el('div', 'chat-work'), dots = el('span', 'chat-dots'); dots.setAttribute('role', 'img'); dots.setAttribute('aria-label', 'Claude is working');
+    dots.append(el('i'), el('i'), el('i')); work.append(dots, el('span', 'status')); n.append(el('div', 'md'), work); fill(n, m); return n; };
+  const older = () => chat.build !== C.built_at;
+  const draw = () => { const rows = chat.msgs.map(view);
+    if (older()) rows.unshift(el('p', 'chat-build', `From the page built ${when(chat.build)}. Its answers use that build's figures.`
+      + (chat.expired ? " Claude no longer has this chat's session, so it can only be read." : '')));
+    log.replaceChildren(...rows); log.scrollTop = log.scrollHeight; };
+  const redrawLast = () => { const follow = log.scrollHeight - log.scrollTop - log.clientHeight < 40;   // unless scrolled up to read
+    fill(log.lastElementChild, chat.msgs[chat.msgs.length - 1]); if (follow) log.scrollTop = log.scrollHeight; };
+  const sync = () => { const shut = off || chat.expired;
+    input.disabled = shut; sendBtn.disabled = shut || busy; input.placeholder = off ? OFF : chat.expired ? READ : ON;
+    newBtn.disabled = busy; pastBtn.disabled = busy || off; log.setAttribute('aria-busy', String(busy));
     bar.classList.toggle('off', off); bar.title = off ? OFF : ''; stopBtn.hidden = !busy;
     bar.classList.toggle('open', !panel.hidden); };
   // A card's title is its first heading's own text, as the server reads it from the page as built: without the ⓘ
@@ -937,22 +1045,81 @@ CHAT_JS = r"""
   const setCard = id => { const t = subjectOf(id);
     card = t ? id : null; about.textContent = t ? 'About: ' + t : ''; ctx.hidden = !t; };
   const grow = () => { input.style.height = 'auto'; input.style.height = Math.min(input.scrollHeight, 132) + 'px'; };
-  const open = id => { if (id !== undefined) setCard(id); panel.hidden = false; draw(); sync(); if (!off) input.focus(); };
-  const close = () => { panel.hidden = true; sync(); };
+  // Floating: the panel sits where it was dragged and holds the question box; docked, both sit at the bottom of the page.
+  const FLOAT = 'fa-chat-float', narrow = matchMedia('(max-width:600px)'), clamp = (v, lo, hi) => Math.max(lo, Math.min(v, Math.max(lo, hi)));
+  let pos = {on: false, x: null, y: null, w: 440, h: 460};
+  try { const kept = JSON.parse(localStorage.getItem(FLOAT) || 'null');
+    if (kept && [kept.x, kept.y, kept.w, kept.h].every(Number.isFinite)) pos = {on: !!kept.on, x: kept.x, y: kept.y, w: kept.w, h: kept.h}; } catch (err) { /* docked */ }
+  const floating = () => panel.classList.contains('float') && !panel.hidden;
+  const keepSize = () => { if (floating()) { pos.w = panel.offsetWidth; pos.h = panel.offsetHeight; } };   // the corner may have been dragged
+  const keepPos = () => { keepSize(); try { localStorage.setItem(FLOAT, JSON.stringify(pos)); } catch (err) { /* storage off */ } };
+  const place = () => { const on = pos.on && !narrow.matches, home = on && !panel.hidden ? panel : document.body, st = panel.style;
+    panel.classList.toggle('float', on); moveBtn.textContent = on ? 'Dock' : 'Detach';
+    if (bar.parentElement !== home) { const typing = document.activeElement === input; home.append(bar); if (typing && !panel.hidden) input.focus(); }
+    if (!on) { st.left = st.top = st.width = st.height = ''; return; }
+    const w = clamp(pos.w, 340, innerWidth - 16), h = clamp(pos.h, 240, innerHeight - 16);
+    if (pos.x === null) { pos.x = innerWidth - w - 16; pos.y = innerHeight - h - 16; }
+    pos.x = clamp(pos.x, 8, innerWidth - w - 8); pos.y = clamp(pos.y, 8, innerHeight - h - 8);
+    st.left = pos.x + 'px'; st.top = pos.y + 'px'; st.width = w + 'px'; st.height = h + 'px'; };
+  let drag = null;
+  head.addEventListener('pointerdown', e => { if (e.button || narrow.matches || e.target.closest('button')) return;
+    const r = panel.getBoundingClientRect(); keepSize(); drag = {x: e.clientX, y: e.clientY, dx: e.clientX - r.left, dy: e.clientY - r.top, w: r.width, moving: false};
+    try { head.setPointerCapture(e.pointerId); } catch (err) { /* a pointer that already lifted */ } });
+  head.addEventListener('pointermove', e => { if (!drag) return;
+    if (!drag.moving) { if (Math.hypot(e.clientX - drag.x, e.clientY - drag.y) < 4) return;
+      drag.moving = true; panel.classList.add('moving');
+      if (!pos.on) { pos.on = true; drag.dx *= clamp(pos.w, 340, innerWidth - 16) / drag.w; } }   // it narrows as it leaves the dock: stay under the pointer
+    pos.x = e.clientX - drag.dx; pos.y = e.clientY - drag.dy; place(); });
+  const drop = () => { if (drag && drag.moving) keepPos(); drag = null; panel.classList.remove('moving'); };
+  ['pointerup', 'pointercancel', 'lostpointercapture'].forEach(t => head.addEventListener(t, drop));
+  moveBtn.addEventListener('click', () => { keepSize(); pos.on = !pos.on; place(); keepPos(); });
+  moveBtn.addEventListener('keydown', e => { const d = {ArrowLeft: [-24, 0], ArrowRight: [24, 0], ArrowUp: [0, -24], ArrowDown: [0, 24]}[e.key];
+    if (!d || !floating()) return; e.preventDefault(); keepSize(); pos.x += d[0]; pos.y += d[1]; place(); keepPos(); });
+  addEventListener('resize', () => { keepSize(); place(); });
+  addEventListener('pagehide', () => { if (floating()) keepPos(); });
+  // Past chats: every saved chat of this page, from any build, in place of the conversation.
+  let asked = 0;   // the latest list or chat request; an earlier one's reply is dropped
+  const shutPast = () => { asked++; past.hidden = true; log.hidden = false; pastBtn.textContent = 'Past chats'; pastBtn.setAttribute('aria-expanded', 'false'); };
+  const start = c => { chat = c; shutPast(); save(); draw(); sync(); };
+  const say = text => past.replaceChildren(el('p', null, text));
+  const get = async (path, o) => { const res = await fetch(path, o); if (!res.ok) throw new Error('HTTP ' + res.status); return res.json(); };
+  const one = id => url + '&id=' + encodeURIComponent(id);
+  const load = async id => { const mine = ++asked;
+    try { const c = await get(one(id)); if (mine !== asked) return;
+      setCard(null); start({id: c.id, build: c.build, expired: !!c.expired, msgs: c.msgs}); if (!input.disabled) input.focus(); }
+    catch (err) { if (mine === asked) say('Could not open that chat.'); } };
+  const rowOf = c => { const n = el('div', 'chat-row'), go = el('button', 'go'), del = el('button', 'del', '×'), title = c.title || 'Untitled chat';
+    go.type = del.type = 'button'; go.append(el('b', null, title), el('small', null, when(c.updated) + ` · ${c.questions} question${c.questions === 1 ? '' : 's'}`
+      + (c.id === chat.id ? ' · open now' : '') + (c.build !== C.built_at ? ` · page built ${when(c.build)}` : '') + (c.expired ? ' · read-only' : '')));
+    go.title = title; go.addEventListener('click', () => load(c.id));
+    del.setAttribute('aria-label', 'Delete chat: ' + title); del.title = 'Delete this chat';
+    del.addEventListener('blur', () => { del.textContent = '×'; });
+    del.addEventListener('click', async () => { if (del.textContent === '×') { del.textContent = 'Delete?'; return; }   // a second click deletes
+      try { await get(one(c.id), {method: 'DELETE', headers: {'Content-Type': 'application/json'}}); } catch (err) { say('Could not delete that chat.'); return; }
+      if (c.id === chat.id) { chat = blank(); save(); draw(); sync(); }
+      n.remove(); if (!past.children.length) say('No past chats on this page yet.'); });
+    n.append(go, del); return n; };
+  const showPast = async () => { const mine = ++asked; past.hidden = false; log.hidden = true; pastBtn.textContent = 'Back'; pastBtn.setAttribute('aria-expanded', 'true'); say('Loading…');
+    try { const {chats} = await get(url); if (mine !== asked) return;
+      if (chats.length) past.replaceChildren(...chats.map(rowOf)); else say('No past chats on this page yet.'); }
+    catch (err) { if (mine === asked) say('Could not load past chats.'); } };
+  const open = id => { if (id !== undefined) { if (id && !busy && older()) chat = blank();   // the card is this build's, not the old chat's
+      setCard(id); shutPast(); }
+    panel.hidden = false; place(); draw(); sync(); if (!input.disabled) input.focus(); };
+  const close = () => { if (floating()) keepPos(); panel.hidden = true; shutPast(); place(); sync(); };
   const fail = status => ({409: 'A question is already running for this page. Wait for it, or press Stop.',
     413: 'That question is over 4,000 characters. Shorten it and ask again.',
     403: 'The live server refused the question.', 404: `The live server no longer has this page. Run ${C.rerun || 'the brief'} again.`})[status]
     || `The live server could not answer (HTTP ${status}).`;
-  const send = async text => { text = (text || '').trim(); if (!text || busy || off) return;
-    const fresh = !msgs.some(m => 'q' in m);   // a cleared or empty conversation starts a new chat session
-    msgs.push({q: text, about: subjectOf(card)});
-    const ans = {a: '', note: null, error: null, status: null}; msgs.push(ans);
-    busy = true; panel.hidden = false; draw(); sync(); save();
+  const send = async text => { text = (text || '').trim(); if (!text || busy || off || chat.expired) return;
+    const msgs = chat.msgs; msgs.push({q: text, about: subjectOf(card)});
+    const ans = {a: '', note: null, error: null, status: null, open: true}; msgs.push(ans);
+    busy = true; shutPast(); panel.hidden = false; place(); draw(); sync(); save();
     let ended = false;
-    const end = () => { ended = true; ans.status = null; };
+    const end = () => { ended = true; ans.status = null; ans.open = false; };
     try {
       const res = await fetch(url, {method: 'POST', headers: {'Content-Type': 'application/json'},
-        body: JSON.stringify({question: text, card, new: fresh})});
+        body: JSON.stringify({question: text, card, chat: chat.id})});
       if (!res.ok || !res.body) { end(); ans.error = fail(res.status); }
       else {
         reader = res.body.getReader(); const dec = new TextDecoder(); let buf = '';
@@ -960,7 +1127,7 @@ CHAT_JS = r"""
           if (ev.type === 'text') { ans.a += String(ev.text || ''); ans.status = null; }
           else if (ev.type === 'status') { const t = String(ev.text || ''); if (t === NOTE) ans.note = NOTE; else ans.status = t; }
           else if (ev.type === 'done') { end(); if (ev.mode === 'page' && !ans.note && !msgs.slice(0, -1).some(m => m.note)) ans.note = NOTE; }
-          else if (ev.type === 'error') { end(); ans.error = String(ev.message || 'The answer failed.'); }
+          else if (ev.type === 'error') { end(); ans.error = String(ev.message || 'The answer failed.'); if (ev.expired) chat.expired = true; }
           redrawLast(); save(); };
         for (;;) { const {done, value} = await reader.read(); if (value) buf += dec.decode(value, {stream: true});
           let i; while ((i = buf.indexOf('\n\n')) >= 0) { const chunk = buf.slice(0, i); buf = buf.slice(i + 2);
@@ -974,15 +1141,17 @@ CHAT_JS = r"""
   const stop = async () => { if (!busy) return; const r = reader;
     try { const res = await fetch(url, {method: 'DELETE', headers: {'Content-Type': 'application/json'}});
       if (!res.ok && r) r.cancel(); } catch (err) { if (r) r.cancel(); } };
-  const ask = () => { if (off || busy) return; const t = input.value; if (!t.trim()) return; input.value = ''; grow(); return send(t); };
+  const ask = () => { if (off || busy || chat.expired) return; const t = input.value; if (!t.trim()) return; input.value = ''; grow(); return send(t); };
   input.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); ask(); } });
   input.addEventListener('input', grow);
-  input.addEventListener('focus', () => { if (panel.hidden && msgs.length) open(); });
+  // the panel opens with the question box, so Past chats is in reach before the first question
+  ['focus', 'click'].forEach(t => input.addEventListener(t, () => { if (panel.hidden) open(); }));
   sendBtn.addEventListener('click', ask);
   stopBtn.addEventListener('click', stop);
   $('chat-close').addEventListener('click', close);
   $('chat-unabout').addEventListener('click', () => { setCard(null); input.focus(); });
-  $('chat-new').addEventListener('click', () => { if (busy) return; msgs = []; save(); setCard(null); draw(); input.focus(); });
+  newBtn.addEventListener('click', () => { if (busy) return; setCard(null); start(blank()); if (!input.disabled) input.focus(); });
+  pastBtn.addEventListener('click', () => { if (past.hidden) showPast(); else shutPast(); });
   // Esc closes the panel and keeps the conversation; an open chart or modal takes Esc first.
   document.addEventListener('keydown', e => { if (e.key === 'Escape' && !panel.hidden && !(window.FA && FA.overlayOpen())) close(); });
   // A double-click on a card or a stat tile opens the panel about it: its heading always, and anywhere else in it
